@@ -222,7 +222,7 @@ input[aria-invalid="true"]{border-color:#ff4d4f}
 #settingsPage{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;gap:7px;padding:10px 14px;background:var(--bg)}
 .setHead{display:flex;justify-content:space-between;align-items:center}
 .setHead h2{margin:0;font-size:1.6em}
-.cats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;border-radius:14px;background:var(--card)}
+.cats{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:4px;border-radius:14px;background:var(--card)}
 .cats button{background:transparent;padding:5px}
 .cats button[aria-selected="true"]{background:var(--ac);color:var(--on-ac)}
 .cat{flex:1;overflow-y:auto}
@@ -292,6 +292,9 @@ input[type=checkbox]:active::after{width:18px}
 #appShell:has(#progressWrap:not([hidden]),#startSetup:not([hidden])) .support .note{display:none}
 /* Short popups: tighten spacing so the start box stays visible without scrolling. */
 @media(max-height:540px){.view .card{padding-block:5px}.view .support{padding-block:3px}.view .slide{margin-top:1px}.brandMark{width:3.6em;height:3.6em}}
+#updateBtn{padding:3px 12px;font-size:.85em;border-radius:99px}
+#updateBtn:not(.primary){background:var(--card);color:var(--ac)}
+#updateNotes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:6em;overflow:auto}
 </style>
 </head>
 <body>
@@ -304,6 +307,7 @@ input[type=checkbox]:active::after{width:18px}
   <span class="pill" id="extState" role="status"></span>
   <span class="pill" id="llmState" role="status">الترجمة: بنفحص</span>
   <span class="pill" id="ttsState" role="status">الصوت: بنفحص</span>
+  <button id="updateBtn" type="button" title="فحص تحديثات الإضافة">التحديثات</button>
   <button id="refresh" type="button" title="حدّث الموديلات والأصوات" aria-label="حدّث الموديلات والأصوات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4.5l2-2.5M20 20v-5h-5"/></svg></button>
   <button id="openSettings" type="button" class="iconBtn" title="الإعدادات" aria-label="الإعدادات">⚙</button>
 </header>
@@ -426,7 +430,7 @@ input[type=checkbox]:active::after{width:18px}
 
 <div id="settingsPage" hidden>
 <div class="setHead"><h2>الإعدادات</h2><button id="closeSettings" type="button">رجوع</button></div>
-<div class="cats" role="tablist"><button type="button" role="tab" data-cat="text" aria-selected="true">الترجمة</button><button type="button" role="tab" data-cat="box" aria-selected="false">صندوق الترجمة</button><button type="button" role="tab" data-cat="theme" aria-selected="false">الألوان</button><button type="button" role="tab" data-cat="profiles" aria-selected="false">البروفايلات</button></div>
+<div class="cats" role="tablist"><button type="button" role="tab" data-cat="text" aria-selected="true">الترجمة</button><button type="button" role="tab" data-cat="box" aria-selected="false">صندوق الترجمة</button><button type="button" role="tab" data-cat="theme" aria-selected="false">الألوان</button><button type="button" role="tab" data-cat="profiles" aria-selected="false">البروفايلات</button><button type="button" role="tab" data-cat="update" aria-selected="false">تحديث الإضافة</button></div>
 <section class="card cat" data-panel="text">
 <div class="preview"><span id="previewText">أهلاً بيك في الدرس</span></div>
 <div class="opt"><span><b>حجم الخط</b><small>بيكبر أو يصغر كلام الترجمة فوق الفيديو.</small></span><label class="slide"><span></span><i class="fx grow" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="size" min="14" max="40" data-live aria-label="حجم الخط"><span></span></label></div>
@@ -458,11 +462,21 @@ input[type=checkbox]:active::after{width:18px}
 <div id="slots"></div>
 <div class="note" id="profileMsg" role="status"></div>
 </section>
+<section class="card cat" data-panel="update" hidden>
+<h2>تحديث إضافة دبلجة عربي</h2>
+<p class="fine">بيشوف لو المطوّر نزّل إصدار جديد. لو فيه، «تنزيل وتثبيت» بيحمّله من المستودع الرسمي <bdi dir="ltr">github.com/youssefMoMo/arabic-dub</bdi>، ويتأكد من توقيع المطوّر، وبعدين يثبته ويعيد تحميل الإضافة. التثبيت محتاج <bdi dir="ltr">start-lan.bat</bdi> يكون مفتوح، ومفيش حاجة بتتثبت من غير ما تضغط.</p>
+<div class="opt"><span><b>الإصدار اللي عندك</b></span><output id="updateVersion" dir="ltr"></output></div>
+<label class="opt"><span><b>فحص تلقائي</b><small>مرة كل يوم لما تفتح الإضافة. فحص بس من غير تثبيت، وبيتصل بـ GitHub.</small></span><input type="checkbox" id="updateAuto"></label>
+<div class="remoteStatus" id="updateStatus" role="status">اضغط «افحص دلوقتي».</div>
+<div class="note" id="updateNotes"></div>
+<div class="actions"><button id="updateCheck" type="button">افحص دلوقتي</button><button id="updateInstall" class="primary" type="button" hidden>تنزيل وتثبيت</button></div>
+</section>
 </div>
 <dialog id="confirmDialog"><p id="confirmText"></p><div class="actions"><button id="dialogOk" class="primary" type="button">Confirm — تأكيد</button><button id="dialogCancel" type="button">Cancel — إلغاء</button></div></dialog>
 <script src="shared.js"></script>
 <script src="popup.js"></script>
 <script src="lan.js"></script>
 <script src="settings.js"></script>
+<script src="updates.js"></script>
 </body>
 </html>

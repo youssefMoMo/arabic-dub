@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "دبلجة عربي",
-  "version": "4.6.0",
+  "version": "4.7.0",
   "description": "ترجمة ودبلجة محلية وعلى شبكة البيت لدروس الكورسات على Udemy وCoursera",
   "permissions": [
     "storage",
@@ -51,6 +51,6 @@
     "128": "assets/icons/icon-128.png"
   },
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:11434 http://127.0.0.1:1234 http://127.0.0.1:8080 http://127.0.0.1:8890 http://127.0.0.1:8900 https://udemy.com https://*.udemy.com https://udemycdn.com https://*.udemycdn.com https://coursera.org https://*.coursera.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:11434 http://127.0.0.1:1234 http://127.0.0.1:8080 http://127.0.0.1:8890 http://127.0.0.1:8900 https://api.github.com https://udemy.com https://*.udemy.com https://udemycdn.com https://*.udemycdn.com https://coursera.org https://*.coursera.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   }
 }

@@ -732,6 +732,16 @@ class LocalHandler(Handler):
                 or self.headers.get("X-Arabic-Dub") != "1"
                 or (origin and not origin.startswith("chrome-extension://"))):
             raise ApiError(403, "Forbidden")
+        if self.command == "POST" and self.path == "/update/install":
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import update
+            self.body()  # nothing the caller sends is used
+            try:
+                return self.send_json(200, update.install(Path(__file__).resolve().parent.parent))
+            except update.UpdateError as exc:
+                raise ApiError(409, str(exc))
+            except Exception:
+                raise ApiError(500, "التحديث فشل، وما اتغيرش إصدارك")
         if self.command == "GET" and self.path == "/lan/status":
             return self.send_json(200, node.status())
         if self.command == "POST" and self.path.startswith("/lan/"):

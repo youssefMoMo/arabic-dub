@@ -18,11 +18,11 @@ winget install -e --id Ollama.Ollama
 winget install -e --id ggml.llamacpp
 ```
 
-اقفل PowerShell وافتحه من جديد، وبعدين:
+نزّل `arabic-dub-update.zip` من [صفحة الإصدارات](https://github.com/youssefMoMo/arabic-dub/releases/latest) وفكّه في `D:\arabic-dub`. بعدها اقفل PowerShell وافتحه من جديد، وبعدين:
 
 ```powershell
-git clone https://github.com/youssefMoMo/arabic-dub.git
-cd arabic-dub
+cd D:\arabic-dub
+Get-ChildItem -Recurse | Unblock-File
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
@@ -39,6 +39,10 @@ ollama create jais3 -f Modelfile.jais3
 ## التشغيل
 
 شغّل `.\start-llama.ps1` في نافذة، و`.\start.ps1` في نافذة تانية، وسيبهم مفتوحين. للمشاركة على شبكة البيت شغّل `start-lan.bat`.
+
+## التحديثات
+
+زر **التحديثات** بيفحص آخر إصدار منشور هنا. التثبيت من داخل الإضافة محتاج `start-lan.bat` مفتوح، ومش بيقبل غير حزمة موقّعة بمفتاح المطوّر. لو نزّلت المشروع بـ `git clone` حدّثه بـ `git pull`.
 
 ## الأمان والخصوصية
 

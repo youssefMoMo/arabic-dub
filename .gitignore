@@ -11,6 +11,7 @@
 !/popup.js
 !/lan.js
 !/settings.js
+!/updates.js
 !/start.ps1
 !/start-llama.ps1
 !/start-lan.bat
@@ -25,6 +26,12 @@
 !/lan/
 /lan/*
 !/lan/server.py
+!/lan/update.py
+!/lan/update_key.json
+
+!/tools/
+/tools/*
+!/tools/make-release.ps1
 
 !/voice-server/
 /voice-server/*
