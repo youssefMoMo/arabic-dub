@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;
+  /* Brand palette: white, charcoal and mist blue. */
+  --bg:#b6c2db;--card:#ffffff;--soft:#eef0f6;--ink:#27282a;--mut:#55575d;--ac:#27282a;--on-ac:#ffffff;--line:rgba(39,40,42,.14);
+  --popup-width:740px;--popup-height:580px;--ui-scale:1;--ease:cubic-bezier(.22,.8,.25,1)}
+@media(prefers-color-scheme:dark){:root{--bg:#27282a;--card:#2f3034;--soft:#393b41;--ink:#ffffff;--mut:#b6c2db;--ac:#b6c2db;--on-ac:#27282a;--line:rgba(182,194,219,.2)}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{width:var(--popup-width);height:var(--popup-height);min-width:280px;max-width:760px;margin:0;overflow:hidden}
+body{width:100%;height:100%;margin:0;padding:10px 14px;overflow-x:hidden;overflow-y:auto;background:var(--bg);color:var(--ink);font:calc(13px * var(--ui-scale))/1.45 "Segoe UI",Tahoma,sans-serif}
+#appShell{display:flex;flex-direction:column;min-height:100%;width:100%;gap:7px}
+h1,h2,p{margin:0}
+h2{font-size:1em;color:var(--ac);margin-bottom:4px}
+header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.brandLockup{display:flex;align-items:center;gap:11px;margin-inline-end:auto}
+.brandMark{width:4.2em;height:4.2em;border-radius:16px;box-shadow:0 0 0 1px var(--line)}
+h1{font-size:2em;line-height:1.15;font-weight:800}
+.brandTagline{display:block;font-size:.95em;color:var(--mut)}
+.pill{display:flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;background:var(--card);font-size:.85em;white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;border:1.5px solid var(--ac)}
+.pill[data-ok="true"]::before{background:var(--ac)}
+
+button,input,select{font:inherit;color:inherit;accent-color:var(--ac)}
+button{cursor:pointer;border:0;border-radius:11px;padding:8px 14px;background:var(--soft);font-weight:600;transition:transform .16s ease,opacity .18s ease,filter .18s ease}
+button:hover:not(:disabled){filter:brightness(1.1)}
+button:active:not(:disabled){transform:scale(.97)}
+button:disabled{cursor:not-allowed;opacity:.45}
+button.primary{background:var(--ac);color:var(--on-ac)}
+button.quiet{background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+#refresh{padding:2px 10px;font-size:1.2em;background:var(--card)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+select,input[type=text],input[type=url],input[type=password]{width:100%;min-width:0;padding:6px 9px;border:1px solid transparent;border-radius:10px;background:var(--soft)}
+option{background:var(--card);color:var(--ink)}
+input[type=range]{width:100%;min-width:0;margin:0}
+input[type=color]{width:100%;height:32px;padding:2px;border:0;border-radius:10px;background:var(--soft)}
+input[type=checkbox]{appearance:none;position:relative;flex:0 0 36px;width:36px;height:20px;margin:0;border-radius:99px;background:var(--soft);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer}
+input[type=checkbox]::after{content:"";position:absolute;top:3px;right:3px;width:14px;height:14px;border-radius:50%;background:var(--mut);transition:transform .18s var(--ease)}
+input[type=checkbox]:checked{background:var(--ac)}
+input[type=checkbox]:checked::after{background:var(--on-ac);transform:translateX(-16px)}
+input:disabled,select:disabled{opacity:.5;cursor:not-allowed}
+.toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;cursor:pointer}
+
+nav{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;padding:4px;border-radius:14px;background:var(--card)}
+nav button{padding:5px;background:transparent}
+nav button[aria-selected="true"]{background:var(--ac);color:var(--on-ac)}
+.view{display:flex;flex-direction:column;gap:7px;flex:1}
+.card{background:var(--card);border-radius:14px;padding:8px 13px;min-width:0}
+.cols{display:grid;grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr);gap:9px}
+.note{color:var(--mut);font-size:.85em}
+#levelHint,#vram,#progressDetails{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Performance meter: green (low) → yellow (middle) → red (high). Only transform/clip-path animate. */
+.meter{--p:50;--lv:#f5c542}
+.meterHead{display:flex;align-items:center;gap:9px}
+.meterHead label{margin-inline-end:auto;font-weight:700;color:var(--ac)}
+#pct{font-size:1.75em;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;min-width:2.5em;text-align:end}
+#levelName{min-width:7.5em;text-align:center;padding:2px 10px;border-radius:99px;background:var(--lv);color:#1b1c1e;font-weight:700;transition:background-color .18s ease}
+#resetLevel{padding:3px 10px;font-size:.87em}
+.track{position:relative;height:30px;margin:3px 0 0;overflow:clip;overflow-clip-margin:4px}
+.fill,.fill::before,.fill::after{position:absolute;inset:0}
+.fill{inset:7px 11px;-webkit-mask:repeating-linear-gradient(to left,#000 0 calc(4% - 2px),transparent 0 4%);mask:repeating-linear-gradient(to left,#000 0 calc(4% - 2px),transparent 0 4%)}
+.fill::before,.fill::after{content:"";background:linear-gradient(to left,#8fd9a8,#35c46a 22%,#f5c542 50%,#f4822f 72%,#e5262b)}
+.fill::before{opacity:.2}
+.fill::after{clip-path:inset(0 0 0 calc((100 - var(--p)) * 1%));transition:clip-path .18s var(--ease)}
+.rail{position:absolute;inset:0 11px;pointer-events:none;transform:translateX(calc(var(--p) * -1%));transition:transform .18s var(--ease)}
+.knob{position:absolute;right:-9px;top:1px;width:18px;height:28px;border-radius:7px;background:var(--lv);border:3px solid var(--ink);transition:transform .16s ease,background-color .18s ease}
+#performance{position:absolute;inset:0;appearance:none;height:100%;background:transparent;cursor:pointer;opacity:0;z-index:1}
+#performance::-webkit-slider-thumb{appearance:none;width:22px;height:30px}
+.track:active .knob{transform:scale(1.15)}
+.track:focus-within{outline:2px solid var(--ac);border-radius:8px}
+#warn:not(:empty){margin-top:3px;border-inline-start:3px solid var(--lv);padding-inline-start:8px;font-size:.87em}
+.meter:has(#warn:not(:empty)) #levelHint{display:none}
+
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:7px 9px}
+.field{display:block;min-width:0;color:var(--mut);font-size:.87em}
+.field select,.field input{margin-top:3px;color:var(--ink)}
+.slide{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3em;align-items:center;gap:8px;margin-top:4px}
+.slide span:last-child{text-align:end;color:var(--mut);font-variant-numeric:tabular-nums}
+.tests{margin-top:7px}
+.msg{font-size:.85em;margin-top:5px;max-height:2.9em;overflow:auto;overflow-wrap:anywhere}
+.msg:empty{display:none}
+
+.dock{margin-top:auto;display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px}
+#state{flex:1 1 240px;order:1;overflow-wrap:anywhere;color:var(--mut)}
+.startActions{order:2;display:flex;gap:8px;margin-inline-start:auto}
+.startActions button{padding:9px 34px}
+#progressWrap,.setup{flex:1 0 100%}
+.setup{display:flex;align-items:center;gap:10px}
+.setup p{flex:1;color:var(--mut);font-size:.87em}
+.setupActions{display:flex;gap:7px}
+.dock:has(.setup:not([hidden])) #state,.dock:has(.setup:not([hidden])) .startActions{display:none}
+.progressHead{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+progress{display:block;width:100%;height:8px;margin:3px 0;appearance:none;border:0;direction:rtl}
+progress::-webkit-progress-bar{background:var(--soft);border-radius:99px}
+progress::-webkit-progress-value{background:var(--ac);border-radius:99px;transition:width .62s var(--ease)}
+#retryFailed{padding:3px 10px;margin-top:4px}
+
+#appShell:has(#progressWrap:not([hidden])) :is(#levelHint,#vram){display:none}
+#appShell:has(#progressWrap:not([hidden])) .card{padding-block:5px}
+.dock:has(#progressWrap:not([hidden])){row-gap:2px}
+.dock:has(#progressWrap:not([hidden])) .startActions button{padding-block:3px}
+#progressWrap:has(#retryFailed:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px}
+#progressWrap:has(#retryFailed:not([hidden])) :is(.progressHead,progress){grid-column:1/-1}
+.preview{display:grid;place-items:center;height:110px;margin-bottom:10px;border-radius:12px;background:linear-gradient(160deg,#5b6072,#1b1c1e);overflow:hidden}
+#previewText{--a:80%;padding:3px 12px;border-radius:8px;background:color-mix(in srgb,#000 var(--a),transparent)}
+.stack{display:flex;flex-direction:column;gap:9px}
+.fine{color:var(--mut);font-size:.82em;line-height:1.45;margin-top:6px}
+.actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.actions button{padding:6px 11px}
+.remoteStatus{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--soft);font-size:.87em;max-height:5.8em;overflow:auto;overflow-wrap:anywhere}
+details{margin-top:8px}
+summary{cursor:pointer}
+
+@media(max-width:580px){.cols{grid-template-columns:1fr}}
+@media(max-width:390px){.duo{grid-template-columns:1fr}}
+/* Compact spacing on short displays, but never cap the document to the popup's
+   initial intrinsic viewport: Chromium may initially measure an action popup at
+   header height, which used to collapse the whole popup to a thin strip. */
+@media(max-height:540px){body{padding-block:7px}#appShell,.view{gap:6px}.card{padding-block:7px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important}}
+
+/* ── Status dots: green = connected, red = not ── */
+.pill{--dot:var(--ac)}
+.pill[data-ok="true"]{--dot:#35c46a}
+.pill[data-ok="false"]{--dot:#ff4d4f}
+.pill::before,.pill[data-ok="true"]::before{border:0;background:var(--dot);width:8px;height:8px}
+.pill{position:relative}
+.pill[data-ok]::after{content:"";position:absolute;right:10px;top:calc(50% - 4px);width:8px;height:8px;border-radius:50%;border:1.5px solid var(--dot);pointer-events:none}
+.pill[data-ok="true"]::after{animation:radar 2s ease-out infinite}
+.pill[data-ok="false"]::before{animation:alarm 1.4s ease-in-out infinite}
+.pill[data-ok="false"]::after{border-radius:2px;animation:warnbox 1.4s ease-out infinite}
+@keyframes radar{from{transform:scale(1);opacity:.9}to{transform:scale(2.8);opacity:0}}
+@keyframes alarm{0%,40%,100%{transform:none;opacity:1}10%,30%{transform:translateX(-2px)}20%{transform:translateX(2px)}70%{opacity:.35}}
+@keyframes warnbox{from{transform:rotate(45deg) scale(1);opacity:.9}to{transform:rotate(135deg) scale(2.4);opacity:0}}
+
+/* ── Refresh button ── */
+#refresh{position:relative;display:grid;place-items:center;width:34px;height:34px;padding:0;border-radius:50%;background:var(--card);color:var(--ac);box-shadow:inset 0 0 0 1.5px var(--line)}
+#refresh svg{width:18px;height:18px;transition:transform .35s var(--ease)}
+#refresh:hover svg{transform:rotate(60deg)}
+#refresh::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--ac);opacity:0;pointer-events:none}
+#refresh.busy svg{animation:spin .7s linear infinite}
+#refresh.busy::after{animation:radarBtn .7s ease-out}
+@keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+@keyframes radarBtn{from{transform:scale(.8);opacity:1}to{transform:scale(1.5);opacity:0}}
+
+/* ── Sliders: decoration under an invisible native range (transform/opacity only) ── */
+.slide>:first-child{grid-area:1/1}.slide>.fx,.slide>input{grid-area:1/2}.slide>input+span{grid-area:1/3}
+.slide>input{appearance:none;height:22px;opacity:0;z-index:1;cursor:pointer}
+.slide>input::-webkit-slider-thumb{appearance:none;width:18px;height:22px}
+.slide>input:disabled{opacity:0}
+.fx{--f:.5;position:relative;height:22px;overflow:clip;overflow-clip-margin:6px;pointer-events:none}
+.slide:has(input:disabled) .fx{opacity:.45}
+.slide:has(input:focus-visible) .fx{outline:2px solid var(--ac);border-radius:8px}
+.trk,.rl{position:absolute;inset:0 9px}
+.trk{top:8px;bottom:8px;overflow:hidden;border-radius:9px;background:var(--soft)}
+.trk>b{position:absolute;inset:0;overflow:hidden;background:var(--ac);transform:translateX(calc((1 - var(--f)) * 100%));transition:transform .18s var(--ease)}
+.rl{transform:translateX(calc(var(--f) * -100%));transition:transform .18s var(--ease)}
+.rl>em{position:absolute;right:-7px;top:4px;width:14px;height:14px;border-radius:50%;background:var(--ink);transition:transform .2s var(--ease)}
+.rl>em::after{content:"";position:absolute;inset:-4px;border-radius:inherit;border:2px solid var(--ac);opacity:0}
+
+/* 1 · Arabic voice: live equaliser, sound waves while dragging */
+.eq .trk{top:4px;bottom:4px;border-radius:3px;background:none}
+.eq .trk::before{content:"";position:absolute;inset:8px 0;background:var(--soft)}
+.eq .trk>b{background:none}
+.eq .trk>b::before,.eq .trk>b::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to left,var(--ac) 0 3px,transparent 3px 12px);animation:eq .9s ease-in-out infinite alternate}
+.eq .trk>b::after{right:6px;animation-delay:-.9s}
+@keyframes eq{from{transform:scaleY(.25)}to{transform:scaleY(1)}}
+.slide:active .eq em::after{animation:radar .7s ease-out infinite}
+
+/* 2 · Lecturer voice: a light travelling along the line, ripple on grab */
+.flow .trk{top:9px;bottom:9px}
+.flow .trk>b::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 35%,#35c46a 50%,transparent 65%);animation:sweep 2.2s linear infinite}
+@keyframes sweep{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
+.slide:active .flow em{transform:scale(.7)}
+.slide:active .flow em::after{animation:radarBtn .6s ease-out infinite}
+
+/* 3 · Max speed: running stripes, faster as the value rises; knob leans */
+.speed .trk{top:6px;bottom:6px;border-radius:3px}
+.speed .trk>b::after{content:"";position:absolute;inset:0 -20px;background:repeating-linear-gradient(90deg,transparent 0 10px,color-mix(in srgb,var(--card) 55%,transparent) 10px 14px,transparent 14px 20px);animation:run calc(1.3s - var(--f) * 1s) linear infinite}
+@keyframes run{to{transform:translateX(-20px)}}
+.speed em{border-radius:4px;width:10px;right:-5px}
+.slide:active .speed em{transform:skewX(20deg) scale(1.2)}
+
+/* 4 · Font size: wedge track, knob grows with the value */
+.grow .trk{top:4px;bottom:4px;border-radius:0;clip-path:polygon(100% 40%,0 0,0 100%,100% 60%)}
+.grow em{transform:scale(calc(.65 + var(--f) * .65));animation:breathe 2.4s ease-in-out infinite}
+.slide:active .grow em{animation:none;transform:scale(calc(.9 + var(--f) * .65))}
+@keyframes breathe{50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 40%,transparent)}}
+
+/* 5 · Background darkness: fade-in track, diamond knob rotates */
+.fade .trk>b{background:linear-gradient(to left,transparent,var(--ac))}
+.fade em{border-radius:4px;transform:rotate(calc(45deg + var(--f) * 180deg))}
+.slide:active .fade em{transform:rotate(calc(45deg + var(--f) * 180deg)) scale(1.35)}
+
+/* 6 · Performance meter: a glint over the lit cells, quicker at higher levels; halo on the knob */
+.glint{position:absolute;inset:7px 11px;overflow:hidden;clip-path:inset(0 0 0 calc((100 - var(--p)) * 1%));pointer-events:none}
+.glint::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 42%,#fff9 50%,transparent 58%);animation:sweep calc(3.6s - var(--p) * .025s) linear infinite}
+.knob::after{content:"";position:absolute;inset:-4px;border-radius:9px;border:2px solid var(--lv);animation:halo 1.8s ease-out infinite}
+@keyframes halo{from{transform:scale(.85);opacity:.9}to{transform:scale(1.45);opacity:0}}
+
+/* 7 · Course progress: comet head plus moving segments */
+.pbar{position:relative;height:9px;margin:1px 0;overflow:hidden;border-radius:99px;background:var(--soft)}
+.pbar progress{position:absolute;opacity:0;height:100%;margin:0}
+.pbar>i{--f:0;position:absolute;inset:0;overflow:hidden;border-radius:99px;background:#35c46a;transform:translateX(calc((1 - var(--f)) * 100%));transition:transform .62s var(--ease)}
+.pbar>i::before{content:"";position:absolute;inset:0 -24px;background:repeating-linear-gradient(120deg,transparent 0 8px,#fff4 8px 16px,transparent 16px 24px);transform:translateX(0);animation:march .8s linear infinite}
+.pbar>i::after{content:"";position:absolute;top:0;bottom:0;left:0;width:36px;background:linear-gradient(90deg,#fff,transparent);animation:comet 1.1s ease-in-out infinite alternate}
+@keyframes march{to{transform:translateX(-27.7px)}}
+@keyframes comet{from{opacity:.25}to{opacity:.95}}
+#progressWrap:has(#retryFailed:not([hidden])) .pbar{grid-column:1/-1}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+
+.pill{padding-right:24px}
+.pill::before,.pill[data-ok]::before,.pill[data-ok]::after{content:"";position:absolute;box-sizing:border-box;right:10px;top:50%;width:8px;height:8px;margin:-4px 0 0;transform-origin:50% 50%}
+input[aria-invalid="true"]{border-color:#ff4d4f}
+
+.iconBtn{width:34px;height:34px;padding:0;border-radius:50%;background:var(--card);font-size:1.35em;color:var(--ac)}
+#settingsPage{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;gap:7px;padding:10px 14px;background:var(--bg)}
+.setHead{display:flex;justify-content:space-between;align-items:center}
+.setHead h2{margin:0;font-size:1.6em}
+.cats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;border-radius:14px;background:var(--card)}
+.cats button{background:transparent;padding:5px}
+.cats button[aria-selected="true"]{background:var(--ac);color:var(--on-ac)}
+.cat{flex:1;overflow-y:auto}
+.opt{display:grid;grid-template-columns:minmax(0,1fr) 230px;align-items:center;gap:12px;padding:5px 0;border-bottom:1px solid var(--line)}
+.opt small{display:block;color:var(--mut);font-size:.85em}
+.opt>input{justify-self:end}
+.opt>input[type=color]{width:80px}
+.opt .slide{grid-template-columns:0 minmax(0,1fr) 3em;margin:0}
+.rng{display:flex;align-items:center;gap:8px}
+.cat .preview{height:70px}
+.slot{display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid var(--line)}
+.slot input{flex:1}
+.slot button{padding:5px 10px}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);max-width:360px;padding:18px}
+dialog::backdrop{background:#0009}
+
+/* ── Settings: distinct slider motions (transform/opacity only) ── */
+.rng>.fx,.rng>input{grid-area:1/1}
+.rng{display:grid;grid-template-columns:minmax(0,1fr) 2.6em;align-items:center}
+.rng>output{grid-area:1/2;text-align:end}
+.rng>input{appearance:none;height:22px;opacity:0;z-index:1;cursor:pointer}
+.rng>input::-webkit-slider-thumb{appearance:none;width:18px;height:22px}
+.rng:has(input:focus-visible) .fx{outline:2px solid var(--ac);border-radius:8px}
+/* horizontal position: radar beam (mirrored so dragging right moves the box right) */
+.fx.scan{transform:scaleX(-1)}
+.scan .trk>b::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 40%,#fff 50%,transparent 60%);animation:sweep 1.4s ease-in-out infinite alternate}
+.scan em{border-radius:3px;width:6px;right:-3px}
+/* vertical position: bouncing knob */
+.hop em{animation:hop 1.1s ease-in-out infinite}
+@keyframes hop{50%{transform:translateY(-4px)}}
+/* width: bar breathes from its centre */
+.span .trk>b::after{content:"";position:absolute;inset:0;background:#35c46a;animation:span 1.8s ease-in-out infinite}
+@keyframes span{0%,100%{transform:scaleX(.15);opacity:.35}50%{transform:scaleX(1);opacity:.85}}
+/* corner radius: knob morphs from square to circle */
+.morph em{border-radius:calc(var(--f) * 50%);animation:turn 3s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+.opt:active .rl>em::after{animation:radarBtn .6s ease-out infinite}
+/* page, panels, rows, controls */
+#settingsPage{animation:rise .25s var(--ease)}
+.cat>*,.slot{animation:rise .3s var(--ease) backwards}
+.cat>:nth-child(2),.slot:nth-child(2){animation-delay:.03s}.cat>:nth-child(3),.slot:nth-child(3){animation-delay:.06s}
+.cat>:nth-child(4),.slot:nth-child(4){animation-delay:.09s}.cat>:nth-child(n+5),.slot:nth-child(n+5){animation-delay:.12s}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.cats button[aria-selected="true"]{animation:pop .25s var(--ease)}
+@keyframes pop{from{transform:scale(.92)}}
+dialog[open]{animation:pop .2s var(--ease),rise .2s var(--ease)}
+.opt b{display:block;transition:transform .18s var(--ease)}
+.opt:hover b{transform:translateX(-4px)}
+.opt input[type=color],.opt select{transition:transform .18s var(--ease)}
+.opt input[type=color]:hover:not(:disabled),.opt select:hover:not(:disabled){transform:scale(1.04)}
+input[type=checkbox]:active::after{width:18px}
+#settingsPage button{position:relative;overflow:hidden}
+#settingsPage button::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,#fff5 50%,transparent 65%);transform:translateX(-101%);pointer-events:none}
+#settingsPage button:hover:not(:disabled)::after{transform:translateX(101%);transition:transform .5s ease}
+#openSettings{transition:transform .35s var(--ease)}
+#openSettings:hover{transform:rotate(90deg)}
+
+/* ── Donation: a plain static link to the owner's PayPal.Me, no scripts or remote assets ── */
+.support{margin-top:auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.supportText{flex:1 1 240px;min-width:0}
+.support{padding-block:4px}
+.supportText b{color:var(--ac);margin-inline-end:8px}
+.supportText bdi{display:inline-block;overflow-wrap:anywhere}
+.supportLink{padding:4px 18px;border-radius:11px;background:var(--ac);color:var(--on-ac);font-weight:700;text-decoration:none;white-space:nowrap}
+.supportLink:hover{filter:brightness(1.1)}
+.support+.dock{margin-top:0}
+#appShell:has(#progressWrap:not([hidden]),#startSetup:not([hidden])) .support .note{display:none}
+/* Short popups: tighten spacing so the start box stays visible without scrolling. */
+@media(max-height:540px){.view .card{padding-block:5px}.view .support{padding-block:3px}.view .slide{margin-top:1px}.brandMark{width:3.6em;height:3.6em}}
+</style>
+</head>
+<body>
+<div id="appShell">
+<header>
+  <div class="brandLockup" title="لدروس Udemy وCoursera" aria-label="دبلجة عربي — ترجمة ودبلجة الكورسات">
+    <img class="brandMark" src="assets/brand-mark.svg" alt="" width="57" height="57">
+    <div><h1>دبلجة عربي</h1><span class="brandTagline">ترجمة ودبلجة الكورسات</span></div>
+  </div>
+  <span class="pill" id="extState" role="status"></span>
+  <span class="pill" id="llmState" role="status">الترجمة: بنفحص</span>
+  <span class="pill" id="ttsState" role="status">الصوت: بنفحص</span>
+  <button id="refresh" type="button" title="حدّث الموديلات والأصوات" aria-label="حدّث الموديلات والأصوات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4.5l2-2.5M20 20v-5h-5"/></svg></button>
+  <button id="openSettings" type="button" class="iconBtn" title="الإعدادات" aria-label="الإعدادات">⚙</button>
+</header>
+
+<nav role="tablist">
+  <button type="button" role="tab" id="tabMain" aria-controls="mainSettings" aria-selected="true">الرئيسية</button>
+  <button type="button" role="tab" id="tabLan" aria-controls="lanSettings" aria-selected="false">شبكة البيت</button>
+</nav>
+
+<main id="mainSettings" class="view" role="tabpanel">
+  <div class="card meter" id="meter">
+    <div class="meterHead">
+      <label for="performance" title="يتحكم في حجم الدفعات والتجهيز المسبق واستخدام الذاكرة، ولا يغيّر سرعة توليد الجملة نفسها">استهلاك موارد الجهاز</label>
+      <button class="quiet" id="resetLevel" type="button">إرجاع المتوازن</button>
+      <span id="levelName">متوازن</span>
+      <output id="pct" for="performance">50%</output>
+    </div>
+    <div class="track">
+      <div class="fill"></div>
+      <div class="glint"></div>
+      <div class="rail"><div class="knob"></div></div>
+      <input type="range" id="performance" min="0" max="100" step="1">
+    </div>
+    <div class="note" id="levelHint"></div>
+    <div class="note" id="vram">ذاكرة GPU: —</div>
+    <div id="warn" role="alert"></div>
+  </div>
+
+  <div class="cols">
+    <section class="card">
+      <h2 id="controlHeading">التحكم</h2>
+      <label class="toggle"><b>تشغيل الإضافة (Alt+A)</b><input type="checkbox" id="on"></label>
+      <label class="toggle">الترجمة المكتوبة<input type="checkbox" id="subs"></label>
+      <label class="toggle">الدبلجة الصوتية<input type="checkbox" id="voice"></label>
+      <div class="duo tests">
+        <button id="testText" type="button" disabled>جرّب الترجمة</button>
+        <button id="testVoice" type="button" disabled>جرّب الصوت</button>
+      </div>
+      <div class="msg" id="textMsg" role="status"></div>
+      <div class="msg" id="voiceMsg" role="status"></div>
+    </section>
+    <section class="card">
+      <h2 id="engineHeading">الموديلات والصوت</h2>
+      <div class="duo">
+        <label class="field">موديل الترجمة المكتوبة<select id="textModel" class="models" dir="auto"></select></label>
+        <label class="field">موديل ترجمة الدبلجة<select id="voiceModel" class="models" dir="auto"></select></label>
+        <label class="field">اللهجة<select id="dialect"><option value="egy">مصري</option><option value="msa">فصحى</option></select></label>
+        <label class="field">صوت VoiceTut<select id="speaker"><option value="">تلقائي</option></select></label>
+      </div>
+      <label class="slide"><span>الصوت العربي</span><i class="fx eq" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="voiceVolume" min="0" max="1" step="0.05"><span></span></label>
+      <label class="slide"><span>صوت المحاضر</span><i class="fx flow" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="original" min="0" max="1" step="0.02"><span></span></label>
+      <label class="slide"><span>أقصى تسريع</span><i class="fx speed" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="maxRate" min="1" max="2" step="0.1"><span></span></label>
+    </section>
+  </div>
+
+  <aside class="card support" aria-label="دعم المطوّر">
+    <div class="supportText">
+      <b>ادعمني بتبرع</b>
+      <span class="note">هيفتح موقع PayPal الرسمي: <bdi dir="ltr">paypal.com/paypalme/youssefDesignN</bdi></span>
+    </div>
+    <a class="supportLink" id="donateLink" href="https://www.paypal.com/paypalme/youssefDesignN?locale.x=en_US" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">تبرّع عبر PayPal</a>
+  </aside>
+
+  <div class="card dock">
+    <div class="setup" id="startSetup" hidden>
+      <p>راجع الموديلات واللهجة والصوت ومستوى الأداء، وبعدين أكّد. الترجمة مش هتبدأ قبل التأكيد.</p>
+      <div class="setupActions"><button id="confirmStart" class="primary" type="button">تم / Confirm — ابدأ</button><button id="cancelStart" class="quiet" type="button">إلغاء</button></div>
+    </div>
+    <div id="progressWrap" hidden>
+      <div class="progressHead"><span id="progressLabel">تقدم ترجمة الكورس</span><output id="progressPct">0.00%</output></div>
+      <div class="pbar"><i id="progressFx" aria-hidden="true"></i><progress id="progress" value="0" max="100"></progress></div>
+      <div id="progressDetails" class="note"></div>
+      <button id="retryFailed" type="button" hidden>أعد محاولة الجمل الفاشلة</button>
+    </div>
+    <div id="state">افتح درسًا في Udemy أو Coursera</div>
+    <div class="startActions">
+      <button id="beginStart" class="primary" type="button">ابدأ الترجمة</button>
+      <button id="stopTranslation" class="quiet" type="button" hidden>إيقاف الترجمة</button>
+    </div>
+  </div>
+</main>
+
+<div id="lanSettings" class="view" role="tabpanel" hidden>
+  <div class="card">
+    <div id="lanStatus" class="remoteStatus" role="status">بنفحص برنامج الشبكة…</div>
+    <label class="toggle" id="lanShareRow">شارك موديلاتي وصوتي مع اللي على الشبكة<input type="checkbox" id="lanShare" checked></label>
+    <label class="field" id="lanDeviceRow">اسم جهازك<input id="lanDevice" type="text" maxlength="40" placeholder="جهاز أحمد"></label>
+  </div>
+  <div class="cols">
+    <section class="card" id="lanHostCard">
+      <h2 id="lanHostHeading">اعمل هوست</h2>
+      <label class="toggle">كلمة سر للهوست<input type="checkbox" id="lanLock"></label>
+      <label class="field" id="lanPasswordRow" hidden>كلمة السر (4 حروف على الأقل)<input id="lanPassword" type="password" dir="ltr" maxlength="64" autocomplete="off"></label>
+      <div class="actions"><button id="lanCreate" class="primary" type="button">أنشئ هوست</button><button id="lanSavePassword" type="button" hidden>حفظ كلمة السر</button></div>
+    </section>
+    <section class="card" id="lanJoinCard">
+      <h2>ادخل هوست</h2>
+      <div class="actions"><button id="lanFind" class="primary" type="button">دوّر على الهوست</button></div>
+      <div id="lanHosts"></div>
+      <label class="field" id="lanJoinPasswordRow" hidden>كلمة سر الهوست<input id="lanJoinPassword" type="password" dir="ltr" maxlength="64" autocomplete="off"></label>
+      <div class="actions"><button id="lanJoin" type="button" hidden>دخول</button></div>
+      <details><summary class="note">مش ظاهر؟ اكتب عنوانه</summary>
+        <div class="slot"><input id="lanAddress" type="text" dir="ltr" placeholder="192.168.1.10" autocomplete="off" spellcheck="false" aria-label="عنوان الهوست"><button id="lanUseAddress" type="button">دخول</button></div>
+      </details>
+    </section>
+    <section class="card" id="lanMembersCard" hidden>
+      <h2>الأجهزة المتصلة</h2>
+      <div id="lanMembers"></div>
+    </section>
+    <section class="card" id="lanUseCard" hidden>
+      <h2>الاستخدام</h2>
+      <label class="field">الدبلجة تتعمل على<select id="lanVoice"><option value="">تلقائي (جهازي الأول)</option></select></label>
+      <p class="fine">موديلات الأجهزة التانية بتظهر في قوائم الموديلات في «الرئيسية» وجنبها اسم الجهاز.</p>
+      <div class="actions"><button id="lanLeave" class="quiet" type="button">خروج</button></div>
+    </section>
+  </div>
+  <p class="fine">الشغل على شبكة البيت بس. لازم start-lan.bat يكون مفتوح على كل جهاز.</p>
+</div>
+</div>
+
+<div id="settingsPage" hidden>
+<div class="setHead"><h2>الإعدادات</h2><button id="closeSettings" type="button">رجوع</button></div>
+<div class="cats" role="tablist"><button type="button" role="tab" data-cat="text" aria-selected="true">الترجمة</button><button type="button" role="tab" data-cat="box" aria-selected="false">صندوق الترجمة</button><button type="button" role="tab" data-cat="theme" aria-selected="false">الألوان</button><button type="button" role="tab" data-cat="profiles" aria-selected="false">البروفايلات</button></div>
+<section class="card cat" data-panel="text">
+<div class="preview"><span id="previewText">أهلاً بيك في الدرس</span></div>
+<div class="opt"><span><b>حجم الخط</b><small>بيكبر أو يصغر كلام الترجمة فوق الفيديو.</small></span><label class="slide"><span></span><i class="fx grow" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="size" min="14" max="40" data-live aria-label="حجم الخط"><span></span></label></div>
+<div class="opt"><span><b>غمقان الخلفية</b><small>0% خلفية شفافة، و100% سوداء تماماً.</small></span><label class="slide"><span></span><i class="fx fade" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="bg" min="0" max="1" step="0.1" data-live aria-label="غمقان الخلفية"><span></span></label></div>
+<label class="opt"><span><b>لون الترجمة</b><small>لون الكلام نفسه.</small></span><input type="color" id="color" data-live></label>
+<label class="opt"><span><b>مكان الترجمة</b><small>فوق أو تحت الفيديو. مش بيشتغل لو الصندوق الحر مفعّل.</small></span><select id="pos" data-live><option value="bottom">تحت</option><option value="top">فوق</option></select></label>
+<label class="opt"><span><b>الإنجليزي مع العربي</b><small>بيعرض الجملة الأصلية فوق الترجمة.</small></span><input type="checkbox" id="english" data-live></label>
+<label class="opt"><span><b>نطاق المعالجة</b><small>بيتقفل والترجمة شغالة. تدريجي: جزء بجزء. بالكامل: يجهز الفيديو كله.</small></span><select id="chunk"><option value="10">تجهيز تدريجي — الجزء التالي بعد 8 دقائق</option><option value="all">الكورس بالكامل (على دفعات آمنة)</option></select></label>
+</section>
+<section class="card cat" data-panel="box" hidden>
+<label class="opt"><span><b>صندوق الترجمة الحر</b><small>لما يشتغل، تقدر تسحب الترجمة بالماوس لأي مكان في نافذة المتصفح، حتى بره الفيديو. اقفله يرجع مكانه الأصلي.</small></span><input type="checkbox" id="boxCustom" data-live></label>
+<label class="opt"><span><b>تثبيت الصندوق</b><small>بيمنع السحب بالغلط، والضغط بيعدي للي تحت الصندوق.</small></span><input type="checkbox" id="boxLock" data-live></label>
+<label class="opt"><span><b>المكان الأفقي</b><small>من شمال الشاشة لليمين.</small></span><span class="rng"><i class="fx scan" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" dir="ltr" id="boxX" min="2" max="98" data-live><output for="boxX"></output></span></label>
+<label class="opt"><span><b>المكان الرأسي</b><small>من أعلى الشاشة لأسفلها.</small></span><span class="rng"><i class="fx hop" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="boxY" min="2" max="98" data-live><output for="boxY"></output></span></label>
+<label class="opt"><span><b>عرض الصندوق</b><small>نسبة من عرض نافذة المتصفح.</small></span><span class="rng"><i class="fx span" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="boxWidth" min="20" max="95" data-live><output for="boxWidth"></output></span></label>
+<label class="opt"><span><b>استدارة الحواف</b><small>0 حواف حادة.</small></span><span class="rng"><i class="fx morph" aria-hidden="true"><i class="trk"><b></b></i><i class="rl"><em></em></i></i><input type="range" id="boxRadius" min="0" max="30" data-live><output for="boxRadius"></output></span></label>
+<button id="boxReset" type="button">إرجاع المكان الافتراضي</button>
+</section>
+<section class="card cat" data-panel="theme" hidden>
+<label class="opt"><span><b>لون الخلفية</b><small>خلفية نافذة الإضافة.</small></span><input type="color" data-theme-key="bg" data-live></label>
+<label class="opt"><span><b>لون البطاقات</b><small>المربعات اللي جواها الإعدادات.</small></span><input type="color" data-theme-key="card" data-live></label>
+<label class="opt"><span><b>لون الكتابة</b><small>النصوص الأساسية.</small></span><input type="color" data-theme-key="ink" data-live></label>
+<label class="opt"><span><b>اللون المميز</b><small>الزراير المهمة والمفاتيح والبارات.</small></span><input type="color" data-theme-key="ac" data-live></label>
+<div class="note" id="themeMsg" role="status">التغيير بيظهر فوراً كمعاينة، ومش بيتحفظ غير لما تضغط حفظ وتأكد.</div>
+<div class="actions"><button id="themeSave" class="primary" type="button">Save — حفظ</button><button id="themeCancel" type="button">Cancel — إلغاء</button><button id="themeReset" class="quiet" type="button">الألوان الأصلية</button></div>
+</section>
+<section class="card cat" data-panel="profiles" hidden>
+<p class="note">كل خانة بتحفظ كل إعداداتك وألوانك. مفيش حفظ فوق خانة مليانة غير بزرار «استبدال» وبعد تأكيد. الحد اليومي: 10 تعديلات و3 مرات حذف. بيانات الاتصال البعيد مش بتتحفظ فيها.</p>
+<div id="slots"></div>
+<div class="note" id="profileMsg" role="status"></div>
+</section>
+</div>
+<dialog id="confirmDialog"><p id="confirmText"></p><div class="actions"><button id="dialogOk" class="primary" type="button">Confirm — تأكيد</button><button id="dialogCancel" type="button">Cancel — إلغاء</button></div></dialog>
+<script src="shared.js"></script>
+<script src="popup.js"></script>
+<script src="lan.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">دبلجة عربي</title>
+  <desc id="desc">كتاب مفتوح مع موجة صوتية ترمز لترجمة ودبلجة الكورسات</desc>
+  <rect x="4" y="4" width="120" height="120" rx="32" fill="#27282a"/>
+  <!-- Audio waveform: translation becoming spoken language. -->
+  <g fill="#b6c2db">
+    <rect x="38" y="34" width="7" height="13" rx="3.5"/>
+    <rect x="50" y="27" width="7" height="27" rx="3.5" fill="#ffffff"/>
+    <rect x="62" y="21" width="7" height="39" rx="3.5"/>
+    <rect x="74" y="27" width="7" height="27" rx="3.5" fill="#ffffff"/>
+    <rect x="86" y="34" width="7" height="13" rx="3.5"/>
+  </g>
+  <!-- Open book: two balanced course pages. -->
+  <path d="M19 61.5c14-7.2 29.1-6.2 43 3.4v40.3c-13.9-9.5-29-10.5-43-3.3z" fill="#ffffff"/>
+  <path d="M66 64.9c13.9-9.6 29-10.6 43-3.4v40.4c-14-7.2-29.1-6.2-43 3.3z" fill="#b6c2db"/>
+  <path d="M64 65v40.5" fill="none" stroke="#27282a" stroke-width="4" stroke-linecap="round"/>
+  <path d="M25 69.5c10.4-4 20.3-3.2 29.7 2.2M25 80c10.4-4 20.3-3.2 29.7 2.2M73.3 71.7c9.4-5.4 19.3-6.2 29.7-2.2M73.3 82.2c9.4-5.4 19.3-6.2 29.7-2.2" fill="none" stroke="#27282a" stroke-opacity=".52" stroke-width="2.7" stroke-linecap="round"/>
+  <path d="M16 105.5c16.2-6.8 32.2-5.5 48 4 15.8-9.5 31.8-10.8 48-4" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" opacity=".92"/>
+</svg>

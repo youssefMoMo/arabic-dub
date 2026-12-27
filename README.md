@@ -1,0 +1,57 @@
+# دبلجة عربي
+
+إضافة Chrome مجانية ومفتوحة المصدر لترجمة ودبلجة كورسات Udemy وCoursera للعربي (مصري أو فصحى). الترجمة والصوت بيشتغلوا على جهازك أو على أجهزة شبكة البيت.
+
+## المتطلبات
+
+- Windows 10/11 وChrome 116 أو أحدث.
+- يفضّل كارت شاشة NVIDIA.
+- Python 3.12 وGit وOllama وإصدار حديث من llama.cpp.
+- الدرس لازم يكون فيه ترجمة إنجليزية (Captions).
+
+## التثبيت (PowerShell عادي)
+
+```powershell
+winget install -e --id Python.Python.3.12
+winget install -e --id Git.Git
+winget install -e --id Ollama.Ollama
+winget install -e --id ggml.llamacpp
+```
+
+اقفل PowerShell وافتحه من جديد، وبعدين:
+
+```powershell
+git clone https://github.com/youssefMoMo/arabic-dub.git
+cd arabic-dub
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+.\.venv\Scripts\python.exe -m pip install -r .\voice-server\requirements.txt
+.\.venv\Scripts\hf.exe download mohammedaly22/VoiceTut-TTS --revision b36bdf4416864d84f47ca77ce3decf34f6ab16cc
+.\.venv\Scripts\hf.exe download IFM/Jais-3-3.7B-GGUF --include "*Q4_K_M*" --local-dir models
+$gguf = (Get-ChildItem .\models -Filter *Q4_K_M*.gguf | Select-Object -First 1).FullName
+Set-Content Modelfile.jais3 "FROM $gguf",'TEMPLATE {{ .Prompt }}'
+ollama create jais3 -f Modelfile.jais3
+```
+
+بعدها من `chrome://extensions` فعّل **Developer mode**، واضغط **Load unpacked** واختار الفولدر.
+
+## التشغيل
+
+شغّل `.\start-llama.ps1` في نافذة، و`.\start.ps1` في نافذة تانية، وسيبهم مفتوحين. للمشاركة على شبكة البيت شغّل `start-lan.bat`.
+
+## الأمان والخصوصية
+
+خدمات الموديلات والصوت بتسمع على `127.0.0.1`. شبكة البيت اختيارية، ونصوص الترجمة عليها **مش مشفرة**، فاستخدمها على شبكة بتثق فيها بس ومن غير Port Forwarding.
+
+## الموديلات
+
+الأوزان مش جزء من المشروع، وكل موديل ليه ترخيصه على صفحته: [Jais-3](https://huggingface.co/IFM/Jais-3-3.7B-GGUF) و[VoiceTut-TTS](https://huggingface.co/mohammedaly22/VoiceTut-TTS).
+
+## الدعم
+
+[تبرّع عبر PayPal](https://www.paypal.com/paypalme/youssefDesignN). ده رابط الدعم الوحيد للمشروع.
+
+## الترخيص
+
+[MIT](LICENSE)
