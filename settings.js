@@ -24,40 +24,57 @@
   const light = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map(c => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
   const contrast = (a, b) => (Math.max(light(a), light(b)) + .05) / (Math.min(light(a), light(b)) + .05);
-  // ألوان تخلي الكلام أو الزراير مش باينة مرفوضة
-  const readable = t => contrast(t.ink, t.bg) >= 3 && contrast(t.ink, t.card) >= 3 && contrast(t.ac, t.card) >= 2;
-  function applyTheme(t) {
-    const vars = t && { bg: t.bg, card: t.card, ink: t.ink, ac: t.ac, 'on-ac': contrast(t.ac, '#ffffff') > contrast(t.ac, '#27282a') ? '#ffffff' : '#27282a',
-      soft: `color-mix(in srgb,${t.ink} 9%,${t.card})`, mut: `color-mix(in srgb,${t.ink} 75%,${t.card})`, line: `color-mix(in srgb,${t.ink} 16%,transparent)` };
-    for (const k of ['bg', 'card', 'ink', 'ac', 'on-ac', 'soft', 'mut', 'line']) vars ? root.style.setProperty('--' + k, vars[k]) : root.style.removeProperty('--' + k);
+  // WCAG 2.2: النص العادي 4.5:1، ومؤشر التركيز (غير نصي) 3:1
+  const mix = (a, b, p) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * p + parseInt(b.slice(i, i + 2), 16) * (1 - p)).toString(16).padStart(2, '0')).join('');
+  function derive(t) {
+    const soft = mix(t.ink, t.card, .09);
+    // النص الثانوي: أخف درجة من لون الكتابة تفضل مقروءة على كل الخلفيات
+    let p = .75;
+    while (p < 1 && [t.bg, t.card, soft].some(b => contrast(mix(t.ink, t.card, p), b) < 4.5)) p = Math.min(1, p + .05);
+    const onAc = contrast(t.ac, '#ffffff') > contrast(t.ac, '#1b1c1e') ? '#ffffff' : '#1b1c1e';
+    return { bg: t.bg, card: t.card, ink: t.ink, ac: t.ac, 'on-ac': onAc, soft, mut: mix(t.ink, t.card, p), line: `color-mix(in srgb,${t.ink} 16%,transparent)` };
   }
+  function failures(t) {
+    const v = derive(t);
+    return [['لون الكتابة على الخلفية', v.ink, v.bg, 4.5], ['لون الكتابة على البطاقات', v.ink, v.card, 4.5], ['لون الكتابة على الأزرار العادية', v.ink, v.soft, 4.5],
+      ['النص الثانوي على الخلفية', v.mut, v.bg, 4.5], ['النص الثانوي على البطاقات', v.mut, v.card, 4.5], ['النص الثانوي على الحقول', v.mut, v.soft, 4.5],
+      ['نص الزر على اللون المميز', v['on-ac'], v.ac, 4.5], ['اللون المميز كنص على البطاقات', v.ac, v.card, 4.5], ['إطار التركيز على الخلفية', v.ac, v.bg, 3], ['شريط التقدم على مساره', v.ac, v.soft, 3]]
+      .filter(([, a, b, min]) => contrast(a, b) < min)
+      .map(([name, a, b, min]) => `${name}: ${(Math.floor(contrast(a, b) * 100) / 100).toFixed(2)}:1 (المطلوب ${min}:1)`);
+  }
+  const readable = t => !failures(t).length;
+  const KEYS = ['bg', 'card', 'ink', 'ac', 'on-ac', 'soft', 'mut', 'line'];
+  function setVars(el, vars) { for (const k of KEYS) vars ? el.style.setProperty('--' + k, vars[k]) : el.style.removeProperty('--' + k); }
+  const applyTheme = t => setVars(root, t && derive(t));
   const toHex = value => { const v = value.trim(); return HEX.test(v) ? v : '#27282a'; };
   function fillPickers() {
     const css = getComputedStyle(root);
     for (const el of pickers) el.value = savedTheme?.[el.dataset.themeKey] || toHex(css.getPropertyValue('--' + el.dataset.themeKey));
   }
   const draft = () => Object.fromEntries(pickers.map(el => [el.dataset.themeKey, el.value]));
-  function revertTheme() { applyTheme(savedTheme); fillPickers(); $('themeSave').disabled = false; $('themeMsg').textContent = ''; }
+  function revertTheme() { applyTheme(savedTheme); setVars($('themePreview'), null); fillPickers(); $('themeSave').disabled = false; $('themeMsg').textContent = ''; }
   for (const el of pickers) el.addEventListener('input', () => {
-    const t = draft(), ok = readable(t);
-    if (ok) applyTheme(t);
-    $('themeSave').disabled = !ok;
-    $('themeMsg').textContent = ok ? 'معاينة — لسه ما اتحفظتش.' : 'الألوان دي قريبة من بعض والكلام مش هيبان. اختار تباين أوضح.';
+    const t = draft(), bad = failures(t);
+    setVars($('themePreview'), derive(t));
+    if (!bad.length) applyTheme(t);
+    $('themeSave').disabled = !!bad.length;
+    $('themeMsg').textContent = bad.length ? '✗ مش هينفع تتحفظ — ' + bad.join(' · ') : '✓ معاينة — لسه ما اتحفظتش.';
   });
   $('themeSave').onclick = async () => {
     const theme = cleanTheme(draft());
     if (!theme || !readable(theme)) return;
     if (!await ask('هل أنت متأكد من أنك تريد حفظ هذه الإعدادات؟')) return revertTheme();
-    savedTheme = theme;
-    await setLocal({ theme });
-    $('themeMsg').textContent = 'تم الحفظ.';
+    try { await setLocal({ theme }); savedTheme = theme; $('themeMsg').textContent = '✓ تم الحفظ.'; }
+    catch { revertTheme(); $('themeMsg').textContent = '✗ تعذر الحفظ. الألوان ما اتغيرتش.'; }
   };
   $('themeCancel').onclick = revertTheme;
   $('themeReset').onclick = async () => {
-    if (!await ask('هترجع ألوان الإضافة الأصلية. متأكد؟')) return;
+    if (!await ask('هترجع ألوان الإضافة الأصلية وتتحفظ بعد التأكيد. متأكد؟')) return;
+    try { await setLocal({ theme: null }); }
+    catch { $('themeMsg').textContent = '✗ تعذر الحفظ. الألوان المحفوظة زي ما هي.'; return; }
     savedTheme = null;
-    await setLocal({ theme: null });
     revertTheme();
+    $('themeMsg').textContent = '✓ رجعت الألوان الأصلية.';
   };
 
   // ── البروفايلات ──
@@ -136,7 +153,7 @@
   // ── التنقل ──
   const paintBox = () => { for (const el of all('.rng input')) {
     el.previousElementSibling.style.setProperty('--f', String((el.value - el.min) / (el.max - el.min)));
-    el.nextElementSibling.textContent = el.value;
+    el.nextElementSibling.textContent = el.value + (el.id === 'boxRadius' ? 'px' : '%');
   } };
   for (const tab of all('[data-cat]')) tab.onclick = () => {
     revertTheme();
@@ -148,13 +165,37 @@
     const now = await get();
     for (const id of ['boxX', 'boxY']) $(id).value = now[id];
     $('appShell').inert = true; $('settingsPage').hidden = false;
-    fillPickers(); paint(); paintBox(); await renderSlots();
+    fillPickers(); paint(); paintBox(); dependencies(); await renderSlots();
   };
   $('closeSettings').onclick = () => { revertTheme(); $('settingsPage').hidden = true; $('appShell').inert = false; };
   for (const el of all('.rng input')) el.addEventListener('input', paintBox);
-  $('boxReset').onclick = async () => {
-    for (const id of ['boxX', 'boxY', 'boxWidth', 'boxRadius']) { $(id).value = DEFAULTS[id]; await persistSetting(id, DEFAULTS[id]); }
-    paintBox();
-  };
+  // ── الإعدادات المشروطة ──
+  const BOX_ONLY = ['boxLock', 'boxX', 'boxY', 'boxWidth', 'boxRadius'];
+  function dependencies() {
+    const custom = $('boxCustom').checked;
+    for (const id of BOX_ONLY) $(id).disabled = !custom;
+    $('pos').disabled = custom;
+    $('boxWhy').textContent = custom ? '' : 'إعدادات الصندوق معطلة: فعّل «صندوق الترجمة الحر» الأول.';
+    $('posWhy').textContent = custom ? 'معطل لأن صندوق الترجمة الحر مفعّل.' : '';
+  }
+  $('boxCustom').addEventListener('change', dependencies);
+
+  // ── إعادة ضبط قسم: حفظ واحد، ورسالة النجاح بعده ──
+  async function resetSection(ids, name, out) {
+    $(out).textContent = '';
+    if (!await ask(`إعادة ضبط كل إعدادات «${name}» للقيم الافتراضية؟`)) return;
+    const skipped = ids.filter(id => $(id).disabled && activeStatus?.started && LOCKED_WHILE_RUNNING.includes(id));
+    const values = Object.fromEntries(ids.filter(id => !skipped.includes(id)).map(id => [id, DEFAULTS[id]]));
+    try {
+      await setLocal({ ...values, coursesSettings: { ...pickSettings(readSettings()), ...values } });
+      for (const [id, v] of Object.entries(values)) $(id)[$(id).type === 'checkbox' ? 'checked' : 'value'] = v;
+      paint(); paintBox(); dependencies();
+      $(out).textContent = skipped.length ? '✓ تم الحفظ، ما عدا نطاق التجهيز لأن الترجمة شغالة.' : '✓ تمت إعادة الضبط.';
+    } catch { $(out).textContent = '✗ تعذر الحفظ.'; }
+  }
+  $('textReset').onclick = () => resetSection(['size', 'bg', 'color', 'pos', 'english', 'chunk'], 'الترجمة', 'textResetMsg');
+  $('boxReset').onclick = () => resetSection(['boxCustom', ...BOX_ONLY], 'صندوق الترجمة', 'boxResetMsg');
+  globalThis.askConfirm = ask;
+  // ثيم قديم تباينه ضعيف: مش بيتطبق، لكنه بيفضل محفوظ
   chrome.storage.local.get({ theme: null }).then(v => { savedTheme = cleanTheme(v.theme); if (savedTheme && !readable(savedTheme)) savedTheme = null; applyTheme(savedTheme); });
 })();

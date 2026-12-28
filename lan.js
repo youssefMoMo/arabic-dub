@@ -14,6 +14,18 @@ async function lanApi(path, body, ms = 20000) {
   return data;
 }
 
+function renderSharing() {
+  const inside = !!lanState?.role, share = inside ? lanState.share : $('lanShare').checked;
+  $('lanSharing').textContent = !inside ? '○ الجهاز ده مش بيشارك أي حاجة دلوقتي.' :
+    (share ? '● الجهاز ده بيشارك موديلاته وصوته.' : '○ الجهاز ده لا يشارك موديلاته وصوته.') +
+    (lanState.role === 'host' ? (lanState.locked ? ' · الهوست محمي بكلمة سر.' : ' · الهوست بدون كلمة سر.') : '') +
+    ' لتغيير المشاركة اخرج وادخل تاني.';
+  $('lanShareHelp').hidden = inside;
+  $('lanShareHelp').textContent = share
+    ? 'هتشارك: اسم الجهاز وأسماء موديلاتك وحالة الصوت، وجهازك هيعالج طلبات المتصلين.'
+    : 'مش هتشارك موديلاتك أو خدمة الصوت، وتقدر تستخدم خدمات غيرك. بيانات تعريف الجهاز اللازمة للاتصال والظهور في القائمة (الاسم والمعرّف وعنوان الشبكة) بتفضل متاحة.';
+}
+
 function lanSay(text) { $('lanStatus').textContent = text; }
 
 function lanDraw(s) {
@@ -26,13 +38,14 @@ function lanDraw(s) {
   const inside = !!s?.role, host = s?.role === 'host';
   $('lanShareRow').hidden = $('lanDeviceRow').hidden = inside;
   $('lanHostCard').hidden = inside && !host;
-  $('lanHostHeading').textContent = host ? 'كلمة سر الهوست' : 'اعمل هوست';
+  $('lanHostHeading').textContent = host ? 'كلمة سر الهوست' : 'إنشاء هوست';
   $('lanCreate').hidden = host;
   $('lanSavePassword').hidden = !host;
   $('lanJoinCard').hidden = inside;
   $('lanMembersCard').hidden = $('lanUseCard').hidden = !inside;
   $('lanLeave').textContent = host ? 'اقفل الهوست' : 'اخرج من الهوست';
   for (const id of ['lanCreate', 'lanFind', 'lanUseAddress', 'lanJoin']) $(id).disabled = !s || lanBusy;
+  renderSharing();
   if (!inside) return;
   $('lanMembers').replaceChildren(...s.members.map(d => {
     const row = document.createElement('div');
@@ -50,14 +63,14 @@ async function lanRefresh(force) {
   let s = null, message;
   try {
     s = await lanApi('/lan/status', null, 3000);
-    message = !s.role ? s.notice || 'اعمل هوست من هنا، أو ادخل هوست حد على نفس الشبكة.'
+    message = !s.role ? s.notice || 'أنشئ هوست من هنا، أو انضم لهوست على نفس الشبكة.'
       : s.role === 'host' ? `الهوست «${s.name}» شغال ${s.locked ? '🔒 بكلمة سر' : '— من غير كلمة سر'} · العنوان: ${s.address.join(' ، ') || '—'}`
-      : s.host_online ? `متصل بالهوست «${s.name}»` : `الهوست «${s.name}» مش رد دلوقتي، بنحاول تاني…`;
+      : s.host_online ? `متصل بالهوست «${s.name}»` : s.notice || `الهوست «${s.name}» مش رد دلوقتي، بنحاول تاني…`;
   } catch (e) { message = e.message; }
   // البرنامج اتقفل واتفتح من جديد: مفيش شبكة لحد ما المستخدم يدخل تاني
   const on = !!s?.role;
   const saved = await chrome.storage.local.get({ lanOn: false, lanVoice: '' });
-  if (s && saved.lanOn !== on) await setLocal({ lanOn: on });
+  if (s && saved.lanOn !== on) await setLocal({ lanOn: on }).catch(saveFailed);
   const drawn = JSON.stringify([s, lanBusy]);
   const members = JSON.stringify(s?.members || []);
   const changed = members !== JSON.stringify(lanState?.members || []);
@@ -84,7 +97,8 @@ async function lanAction(work) {
 function lanNewPassword() {
   if (!$('lanLock').checked) return null;
   const value = $('lanPassword').value;
-  if (value.length < 4) throw new Error('اكتب كلمة سر من 4 حروف على الأقل، أو شيل علامة كلمة السر.');
+  if (value.length < 12) throw new Error('كلمة السر لازم 12 حرف على الأقل (الأفضل عبارة من كذا كلمة).');
+  if (new Set(value).size < 6 || /^\d+$/.test(value)) throw new Error('كلمة السر ضعيفة: 6 حروف مختلفة على الأقل ومش أرقام بس.');
   return value;
 }
 const lanMe = () => ({ device: $('lanDevice').value.trim(), share: $('lanShare').checked });
@@ -112,12 +126,19 @@ async function lanConnect(target) {
 }
 
 $('lanLock').addEventListener('change', () => { $('lanPasswordRow').hidden = !$('lanLock').checked; });
-$('lanCreate').onclick = () => lanAction(async () => {
+const confirmOpenHost = () => $('lanLock').checked || askConfirm('الهوست من غير كلمة سر: أي جهاز على نفس الشبكة يقدر يدخل ويستخدم الخدمات المشتركة، ومفيش طريقة للتأكد من هوية الأجهزة. تكمل؟');
+$('lanShare').addEventListener('change', async () => {
+  try { await setLocal({ lanShare: $('lanShare').checked }); } catch { $('lanShare').checked = !$('lanShare').checked; saveFailed(); }
+  renderSharing();
+});
+chrome.storage.local.get({ lanShare: false }).then(v => { $('lanShare').checked = v.lanShare === true; renderSharing(); });
+
+$('lanCreate').onclick = async () => (await confirmOpenHost()) && lanAction(async () => {
   await lanApi('/lan/host', { ...lanMe(), name: lanMe().device, password: lanNewPassword() });
   await setLocal({ lanOn: true });
   $('lanPassword').value = '';
 });
-$('lanSavePassword').onclick = () => lanAction(async () => {
+$('lanSavePassword').onclick = async () => (await confirmOpenHost()) && lanAction(async () => {
   await lanApi('/lan/password', { password: lanNewPassword() });
   $('lanPassword').value = '';
 });
@@ -140,7 +161,8 @@ $('lanUseAddress').onclick = () => {
   return lanConnect({ ip: match[1], port: Number(match[2] || 8901), name: match[1] });
 };
 $('lanVoice').addEventListener('change', async () => {
-  await setLocal({ lanVoice: $('lanVoice').value });
+  try { await setLocal({ lanVoice: $('lanVoice').value }); }
+  catch { saveFailed(); $('lanVoice').value = (await chrome.storage.local.get({ lanVoice: '' })).lanVoice; }
   await loadModels();
 });
 $('lanLeave').onclick = () => lanAction(async () => {

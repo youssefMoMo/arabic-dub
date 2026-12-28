@@ -13,8 +13,34 @@
 !/settings.js
 !/updates.js
 !/start.ps1
+!/voice-ready.ps1
 !/start-llama.ps1
 !/start-lan.bat
+!/setup.ps1
+!/setup.bat
+!/run.ps1
+!/run.bat
+!/stop.ps1
+!/stop.bat
+!/diagnostics.ps1
+!/diagnostics.bat
+
+# Developer-only: tracked in git, never packaged for users (see tools/make-release.ps1).
+!/tests/
+/tests/*
+!/tests/*.py
+!/tests/*.mjs
+!/tests/package.json
+!/tests/package-lock.json
+!/tests/ps/
+/tests/ps/*
+!/tests/ps/checks.ps1
+!/tests/ps/fake_services.py
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/test.yml
 
 !/assets/
 /assets/*

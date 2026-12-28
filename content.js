@@ -46,7 +46,8 @@
     prefetchSource = prefetchTarget = -1; prefetchRemaining = 0; prefetchedChunks.clear();
   }
   // نفس الدالة كل مرة، فـ addEventListener ما بيكررهاش على نفس الفيديو
-  const onSeek = () => { stopAudio(); retryAt = 0; const s = list[index(video?.currentTime || 0)]; if (s) s.played = false; };
+  // بعد الترجيع، كل الجمل من المكان الجديد لقدّام تتسمع تاني مش الجملة الحالية بس
+  const onSeek = () => { stopAudio(); retryAt = 0; for (let i = Math.max(0, index(video?.currentTime || 0)); i < list.length; i++) list[i].played = false; };
 
   function stopAudio() {
     audioLoadToken++; audioLoading = null;
@@ -205,6 +206,29 @@
     if (!en) return null;
     const v = await send({ type: 'vtt', url: en.url });
     return v.text ? parseVtt(v.text) : null;
+  }
+  // فحص قبل البدء: هل فيه Captions إنجليزية؟ قراءة بس، من غير ما نغيّر المشغّل
+  let probe = 'checking', probeKey = '', probeTries = 0, probeAt = 0, probing = false;
+  async function hasEnglishCaptions() {
+    const english = /^en(?:[-_]|$)/i;
+    if ([...(video.textTracks || [])].some(t => (t.kind === 'subtitles' || t.kind === 'captions') && english.test(t.language || ''))) return true;
+    const lecture = location.pathname.match(/\/lecture\/(\d+)/)?.[1];
+    let course = document.querySelector('[data-clp-course-id]')?.dataset.clpCourseId;
+    try { course = JSON.parse(document.querySelector('[data-module-id="course-taking"]').dataset.moduleArgs).courseId; } catch { }
+    if (!lecture || !course) return false;
+    const r = await fetch(`/api-2.0/users/me/subscribed-courses/${course}/lectures/${lecture}/?fields[lecture]=asset&fields[asset]=captions`, { credentials: 'include' });
+    return r.ok && !!(await r.json()).asset?.captions?.some(c => c.locale_id?.startsWith('en'));
+  }
+  async function probeCaptions() {
+    if (probeKey !== key) { probeKey = key; probe = 'checking'; probeTries = 0; probeAt = 0; }
+    if (probing || probe === 'ready' || Date.now() < probeAt) return;
+    probing = true;
+    const mine = key, found = await hasEnglishCaptions().catch(() => false);
+    probing = false;
+    if (mine !== key) return;
+    if (found) probe = 'ready';
+    else if (++probeTries >= 4) { probe = 'missing'; probeAt = Date.now() + 10000; } // ممكن المستخدم يفعّل CC بعدين
+    else probeAt = Date.now() + 2000;
   }
   async function load() {
     const mine = key;
@@ -531,8 +555,8 @@
     if (!dragging) return;
     dragging = false;
     if (!chrome.runtime?.id) return;
-    const spot = { boxX: S.boxX, boxY: S.boxY };
-    chrome.storage.local.get({ coursesSettings: null }, v => chrome.storage.local.set({ ...spot, ...(v.coursesSettings && { coursesSettings: { ...v.coursesSettings, ...spot } }) }));
+    // التخزين مقفول على صفحات المواقع: background هو اللي بيحفظ
+    send({ type: 'boxSpot', boxX: S.boxX, boxY: S.boxY }).then(r => { if (r.error) error = 'تعذر حفظ مكان صندوق الترجمة: ' + r.error; });
   };
   box.addEventListener?.('pointerup', endDrag);
   box.addEventListener?.('pointercancel', endDrag);
@@ -638,7 +662,9 @@
     else if (!message && ttsOff && S.voice) message = 'VoiceTut متوقف مؤقتًا بسبب ذاكرة GPU؛ تقدم الصوت متوقف لحين استعادته';
     else if (!message && held && !playing) message = 'بجهّز الترجمة والصوت المتزامن...';
     const allComplete = list.length > 0 && !live && failedCount === 0 && list.every(ready);
-    return { started, done, total: part.length, message, live, limited: S.performance > cap,
+    const captionsReady = list.length > 0 && !live || (!started && probeKey === key && probe === 'ready');
+    const captionsLoading = !captionsReady && (started ? !live : probeKey !== key || probe === 'checking');
+    return { videoDetected: !!video, captionsReady, captionsLoading, started, done, total: part.length, message, live, limited: S.performance > cap,
       percent: Number.isFinite(percent) ? percent : null,
       textPercent: Number.isFinite(textPercent) ? textPercent : null,
       audioPercent: Number.isFinite(audioPercent) ? audioPercent : null,
@@ -674,6 +700,7 @@
       }
     }
     if (!video) return;
+    if (!started && pagePlatform === 'courses') probeCaptions();
     if (!S.on || (!S.voice && !S.subs)) { started = false; stopAudio(); resume(); restore(); hideCss.remove(); box.style.display = badge.style.display = progressBox.style.display = 'none'; return; }
     if (!started) { stopAudio(); resume(); restore(); hideCss.remove(); box.style.display = badge.style.display = progressBox.style.display = 'none'; return; }
     if (pagePlatform === 'youtube' && document.querySelector('#movie_player.ad-showing, #movie_player .ad-showing, .ytp-ad-player-overlay')) {

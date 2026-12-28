@@ -22,7 +22,10 @@ import os
 import re
 import secrets
 import select
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -46,6 +49,8 @@ MEMBER_TTL = 20
 GPU_WAIT = 180
 UPSTREAM_TIMEOUT = 600
 KDF_ROUNDS = 200_000
+CLOCK_SKEW = 300  # a signed request is valid for this many seconds, and only once
+MAX_NONCES = 20_000
 
 
 class ApiError(Exception):
@@ -60,22 +65,74 @@ def clean_name(value, fallback: str) -> str:
     return "".join(c for c in value.strip() if c.isprintable())[:40] or fallback
 
 
-def local_ips() -> list[str]:
-    """Private IPv4 addresses of this PC (home adapters)."""
+# ── local networks ──
+# Real adapters only, each with its own prefix length. VPN, tunnel, container and other
+# virtual adapters are left out so that sharing never reaches a network that is not at home.
+WINDOWS_QUERY = (
+    "$up = Get-NetAdapter -IncludeHidden | Where-Object { $_.Status -eq 'Up' -and "
+    "$_.Name -notmatch 'Default Switch|WSL' -and ($_.HardwareInterface -or "
+    "$_.InterfaceDescription -match 'Hyper-V Virtual Ethernet|Wi-Fi Direct|Multiplexor|Network Bridge') }; "
+    "Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | "
+    "Where-Object { @($up.ifIndex) -contains $_.InterfaceIndex } | "
+    "ForEach-Object { '{0}/{1}' -f $_.IPAddress, $_.PrefixLength }"
+)
+NETWORK_TTL = 30
+PRIVATE_BLOCKS = tuple(ipaddress.ip_network(net) for net in
+                       ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"))
+_networks: list[ipaddress.IPv4Interface] | None = None
+_networks_at = 0.0
+_networks_lock = threading.Lock()
+
+
+def usable_interfaces(values) -> list[ipaddress.IPv4Interface]:
+    """Keep "address/prefix" entries that describe a private network with other hosts on it."""
     found = set()
-    try:
-        found.update(info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
-    except OSError:
-        pass
-    # The route lookup sends no packet; it only reveals which adapter would be used.
-    for probe in ("192.168.255.254", "10.255.255.254", "172.31.255.254"):
+    for value in values:
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.connect((probe, 9))
-                found.add(s.getsockname()[0])
-        except OSError:
-            pass
-    return sorted(ip for ip in found if is_home_address(ip) and not ip.startswith("127."))
+            item = ipaddress.IPv4Interface(value.strip())
+        except ValueError:
+            continue
+        # /31 and /32 have no neighbours; a mask wider than its private block would reach public addresses.
+        if item.network.prefixlen <= 30 and any(item.network.subnet_of(block) for block in PRIVATE_BLOCKS):
+            found.add(item)
+    return sorted(found)
+
+
+def query_networks() -> list[ipaddress.IPv4Interface] | None:
+    """Ask the operating system. None means the question failed, which is not the same as "no network"."""
+    try:
+        if os.name != "nt":
+            return None  # the project runs on Windows only
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY],
+                              capture_output=True, text=True, timeout=20, check=True,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
+        return usable_interfaces(done.stdout.split())
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _refresh_networks():
+    global _networks, _networks_at
+    with _networks_lock:
+        found = query_networks()
+        if found is not None:
+            _networks = found
+        _networks_at = time.monotonic()
+
+
+def local_networks(fresh: bool = False) -> list[ipaddress.IPv4Interface]:
+    """Cached, because the query takes a second on Windows and the popup waits 1.5 s for status.
+
+    A stale answer is returned at once while a new one is fetched. With no answer at all the
+    list is empty, so other PCs are refused rather than guessed at.
+    """
+    global _networks_at
+    if fresh or _networks is None:
+        _refresh_networks()
+    elif time.monotonic() - _networks_at > NETWORK_TTL:
+        _networks_at = time.monotonic()
+        threading.Thread(target=_refresh_networks, daemon=True).start()
+    return list(_networks or [])
 
 
 def is_home_address(ip: str) -> bool:
@@ -89,11 +146,23 @@ def is_home_address(ip: str) -> bool:
                ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8"))
 
 
-def same_home_network(ip: str, own: list[str]) -> bool:
-    """Private address on the same /24 as one of this PC's adapters (normal home router)."""
+def same_home_network(ip: str, networks: list[ipaddress.IPv4Interface]) -> bool:
+    """Private address inside the real subnet of one of this PC's adapters."""
     if not is_home_address(ip):
         return False
-    return ip.startswith("127.") or ip.rsplit(".", 1)[0] in {x.rsplit(".", 1)[0] for x in own}
+    address = ipaddress.IPv4Address(ip)
+    return address.is_loopback or any(address in item.network for item in networks)
+
+
+def require_network(networks):
+    if not networks:
+        raise ApiError(503, "مقدرناش نلاقي شبكة بيت متصلة (Wi-Fi أو كابل). اتأكد من الاتصال وجرّب تاني")
+
+
+def discovery_plan(networks) -> list[tuple[str, list[str]]]:
+    """(source address, targets): each adapter announces only on its own subnet."""
+    return [(str(item.ip), ["255.255.255.255", str(item.network.broadcast_address)]) for item in networks] \
+        or [("", ["255.255.255.255"])]
 
 
 def derive(password: str, salt: bytes) -> bytes:
@@ -104,26 +173,130 @@ def mac(key: bytes, *parts) -> bytes:
     return hmac.new(key, b"|".join(p if isinstance(p, bytes) else str(p).encode() for p in parts), hashlib.sha256).digest()
 
 
-def xor(a: bytes, b: bytes) -> bytes:
-    return bytes(x ^ y for x, y in zip(a, b))
+# ── TLS between PCs ──
+# Each PC has its own self-signed certificate. There is no certificate authority on a home
+# network, so the caller pins the SHA-256 fingerprint: it learns the host's during join
+# (bound into the password proof) and everyone else's from the host's roster.
+def find_openssl() -> str:
+    """openssl from PATH, or the copy that ships with Git for Windows (a project requirement)."""
+    found = shutil.which("openssl")
+    if found:
+        return found
+    roots = [os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""),
+             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")]
+    candidates = [Path(root) / "Git" for root in roots if root]
+    git = shutil.which("git")
+    if git:
+        candidates.insert(0, Path(git).resolve().parent.parent)
+    for base in candidates:
+        for tail in ("usr/bin/openssl.exe", "mingw64/bin/openssl.exe"):
+            if (base / tail).is_file():
+                return str(base / tail)
+    raise ApiError(500, "مش لاقي openssl لعمل شهادة التشفير. ثبّت Git for Windows وشغّل start-lan.bat من جديد")
 
 
-def request_json(host: str, port: int, method: str, path: str, body=None, key: str = "", timeout: float = 5) -> dict:
+def certificate(state_dir: Path) -> tuple[ssl.SSLContext, str]:
+    """Server TLS context and fingerprint. The key is created once and never leaves this PC."""
+    cert, key, config = state_dir / "tls-cert.pem", state_dir / "tls-key.pem", state_dir / "tls.cnf"
+    for attempt in (1, 2):
+        if not (cert.is_file() and key.is_file()):
+            state_dir.mkdir(parents=True, exist_ok=True)
+            config.write_text("[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=ArabicDubLan\n", encoding="ascii")
+            try:
+                # Relative names with cwd: Git's openssl mishandles non-ASCII Windows user folders.
+                subprocess.run([find_openssl(), "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256",
+                                "-days", "3650", "-config", config.name, "-keyout", key.name, "-out", cert.name],
+                               cwd=state_dir, check=True, capture_output=True, timeout=60)
+                os.chmod(key, 0o600)
+            except (OSError, subprocess.SubprocessError):
+                raise ApiError(500, "تعذر عمل شهادة التشفير، فشبكة البيت مش هتشتغل من غيرها")
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(cert, key)
+            der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="ascii"))
+            return context, hashlib.sha256(der).hexdigest()
+        except (OSError, ValueError):
+            if attempt == 2:
+                break
+            cert.unlink(missing_ok=True)  # a half-written file from an interrupted first run
+            key.unlink(missing_ok=True)
+    raise ApiError(500, "شهادة التشفير تالفة. امسح فولدر ArabicDubLan من LOCALAPPDATA وجرّب تاني")
+
+
+class PinMismatch(OSError):
+    pass
+
+
+class PinnedConnection(http.client.HTTPSConnection):
+    """HTTPS that trusts exactly one certificate. Nothing is sent before the check.
+
+    pin="" is used once, for the first contact with a host; the fingerprint seen is kept.
+    """
+
+    def __init__(self, host: str, port: int, pin: str, timeout: float):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE  # replaced by the fingerprint check below
+        super().__init__(host, port, timeout=timeout, context=context)
+        self.pin, self.fingerprint = pin, ""
+
+    def connect(self):
+        super().connect()
+        self.fingerprint = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
+        if self.pin and not hmac.compare_digest(self.pin, self.fingerprint):
+            self.close()
+            raise PinMismatch("certificate fingerprint changed")
+
+
+def signature(key: str, method: str, path: str, target: str, stamp: str, nonce: str, body: bytes) -> str:
+    return mac(bytes.fromhex(key), method, path, target, stamp, nonce, hashlib.sha256(body).hexdigest()).hex()
+
+
+def signed_headers(key: str, method: str, path: str, target: str, body: bytes) -> dict:
+    """The key itself is never sent; the signature covers one request to one PC."""
+    stamp, nonce = str(int(time.time())), secrets.token_hex(16)
+    return {"X-AD-Time": stamp, "X-AD-Nonce": nonce,
+            "X-AD-Sig": signature(key, method, path, target, stamp, nonce, body)}
+
+
+def read_json(response) -> dict:
+    data = json.loads(response.read(MAX_BODY).decode("utf-8") or "{}")
+    if not isinstance(data, dict):
+        raise ApiError(502, "رد غير صالح من الجهاز الآخر")
+    if response.status >= 400:
+        raise ApiError(response.status, str(data.get("error") or response.status)[:200], str(data.get("code") or ""))
+    return data
+
+
+def request_json(host: str, port: int, method: str, path: str, timeout: float = 5) -> dict:
+    """Plain HTTP, for the model and voice services on 127.0.0.1 only."""
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
-        headers = {"Content-Type": "application/json"}
-        if key:
-            headers["Authorization"] = "Bearer " + key
-        conn.request(method, path, None if body is None else json.dumps(body).encode("utf-8"), headers)
-        response = conn.getresponse()
-        data = json.loads(response.read(MAX_BODY).decode("utf-8") or "{}")
-        if not isinstance(data, dict):
-            raise ApiError(502, "رد غير صالح من الجهاز الآخر")
-        if response.status >= 400:
-            raise ApiError(response.status, str(data.get("error") or response.status)[:200], str(data.get("code") or ""))
-        return data
+        conn.request(method, path)
+        return read_json(conn.getresponse())
     finally:
         conn.close()
+
+
+def peer_request(address, pin: str, method: str, path: str, body=None, key: str = "", target: str = "",
+                 timeout: float = 5) -> tuple[dict, str]:
+    """One TLS request to another PC. Returns the reply and the certificate fingerprint seen."""
+    conn = PinnedConnection(address[0], address[1], pin, timeout)
+    try:
+        raw = b"" if body is None else json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers.update(signed_headers(key, method, path, target, raw))
+        conn.request(method, path, raw if body is not None else None, headers)
+        return read_json(conn.getresponse()), conn.fingerprint
+    finally:
+        conn.close()
+
+
+def valid_fingerprint(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
 class Node:
@@ -134,6 +307,8 @@ class Node:
         self.upstreams = dict(upstreams or UPSTREAMS)
         self.lock = threading.RLock()
         self.gpu = threading.BoundedSemaphore(1)
+        self.state_dir = state_dir
+        self.tls, self.fingerprint = None, ""
         self.device_id = self._load_device_id(state_dir)
         self.device_name = clean_name(socket.gethostname(), "PC")
         self.caps = {"llama": [], "ollama": [], "lms": [], "voice": False}
@@ -163,8 +338,10 @@ class Node:
         self.role = None
         self.net_name = ""
         self.key = ""
-        self.share = True
+        self.share = False  # sharing is opt-in
         self.password = None  # (salt, derived) on the host only
+        self.host_id, self.host_pin = "", ""
+        self.seen: dict[str, float] = {}  # request signatures already used
         self.members: dict[str, dict] = {}
         self.host_addr = None
         self.host_online = True
@@ -212,20 +389,24 @@ class Node:
         return self.caps if self.share else self.clean_caps({})
 
     # ── host / join / leave ──
-    def host(self, name, device, password, share=True):
+    def host(self, name, device, password, share=False):
         with self.lock:
             if self.role:
                 raise ApiError(409, "اقفل أو اخرج من الشبكة الحالية الأول")
             record = self._password_record(password)
+            require_network(local_networks())
             self.device_name = clean_name(device, self.device_name)
             self._reset()
-            self.role, self.share, self.password = "host", share is not False, record
+            self.role, self.share, self.password = "host", share is True, record
             self.net_name = clean_name(name, self.device_name)
             self.key = secrets.token_hex(32)
         try:
             self.caps = self.discover_caps()
             self._open_peer_server()
             self._open_discovery()
+        except ApiError:
+            self.leave()
+            raise
         except OSError:
             self.leave()
             raise ApiError(500, "تعذر فتح منافذ الشبكة (8901/8902). اقفل أي نسخة تانية من البرنامج")
@@ -235,8 +416,10 @@ class Node:
     def _password_record(password):
         if password is None:
             return None
-        if not isinstance(password, str) or not 4 <= len(password) <= 64:
-            raise ApiError(400, "كلمة السر من 4 إلى 64 حرف")
+        if not isinstance(password, str) or not 12 <= len(password) <= 64:
+            raise ApiError(400, "كلمة السر من 12 إلى 64 حرف")
+        if len(set(password)) < 6 or password.isdigit():
+            raise ApiError(400, "كلمة السر ضعيفة: استخدم 6 حروف مختلفة على الأقل ومش أرقام بس (الأفضل عبارة من كذا كلمة)")
         salt = secrets.token_bytes(16)
         return salt, derive(password, salt)
 
@@ -245,32 +428,45 @@ class Node:
             if self.role != "host":
                 raise ApiError(409, "صاحب الهوست بس يقدر يغير كلمة السر")
             self.password = self._password_record(password)
+            # New key: everyone who got in under the old password has to join again.
+            self.key = secrets.token_hex(32)
+            self.members, self.departed, self.seen = {}, set(), {}
 
-    def join(self, ip, port, password, device, share=True):
+    def join(self, ip, port, password, device, share=False):
         if self.role:
             raise ApiError(409, "اقفل أو اخرج من الشبكة الحالية الأول")
-        if not isinstance(ip, str) or not same_home_network(ip, local_ips()):
+        networks = local_networks(fresh=True)
+        require_network(networks)
+        if not isinstance(ip, str) or not same_home_network(ip, networks):
             raise ApiError(403, "الهوست لازم يكون على نفس شبكة البيت")
         if not isinstance(port, int) or not 1 <= port <= 65535:
             raise ApiError(400, "منفذ غير صالح")
         self.device_name = clean_name(device, self.device_name)
+        self._load_tls()
         try:
-            hello = request_json(ip, port, "GET", "/hello")
-            proof, wrap_key = "", None
+            hello, pin = peer_request((ip, port), "", "GET", "/hello")
+            host_id = str(hello.get("id"))
+            nonce = str(hello.get("nonce", ""))
+            proof, derived = "", None
             if hello.get("locked"):
                 if not isinstance(password, str) or not password:
                     raise ApiError(403, "الهوست ده محتاج كلمة سر", "password")
                 derived = derive(password, bytes.fromhex(hello["salt"]))
-                proof = mac(derived, "join", hello["nonce"], self.device_id).hex()
-                wrap_key = mac(derived, "key", hello["nonce"])
-            self.share = share is not False
+                # Both fingerprints are inside the proof, so a man in the middle cannot reuse it.
+                proof = mac(derived, "join", nonce, self.device_id, pin, self.fingerprint).hex()
+            self.share = share is True
             self.caps = self.discover_caps()
             self._open_peer_server()  # before joining, so other members can reach us at once
-            reply = request_json(ip, port, "POST", "/join", {"id": self.device_id, "name": self.device_name,
-                "port": self.peer_port, "nonce": hello.get("nonce", ""), "proof": proof, "caps": self.shared_caps()}, timeout=10)
-            key = bytes.fromhex(reply["key"])
+            reply, _ = peer_request((ip, port), pin, "POST", "/join", {"id": self.device_id, "name": self.device_name,
+                "port": self.peer_port, "fp": self.fingerprint, "nonce": nonce, "proof": proof,
+                "caps": self.shared_caps()}, timeout=10)
+            # The host must prove that it knows the password too, not just accept ours.
+            if derived and not hmac.compare_digest(str(reply.get("proof")), mac(derived, "host", nonce, self.device_id, pin).hex()):
+                raise ApiError(403, "الهوست ده ماقدرش يثبت إنه يعرف كلمة السر. متدخلش عليه")
+            key = reply["key"]
+            bytes.fromhex(key)
             with self.lock:
-                self.key = (xor(key, wrap_key) if wrap_key else key).hex()
+                self.key, self.host_id, self.host_pin = key, host_id, pin
                 self.role, self.net_name, self.host_addr = "member", clean_name(reply.get("name"), "Host"), (ip, port)
                 self.host_online, self.notice = True, ""
                 self._take_roster(reply.get("members"))
@@ -279,14 +475,15 @@ class Node:
             raise
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
             self._close_peer_server()
-            raise ApiError(502, "مقدرناش نوصل للهوست. اتأكد إن الجهازين على نفس الشبكة وإن Windows Firewall سامح للبرنامج")
+            raise ApiError(502, "مقدرناش نوصل للهوست بشكل مشفر. اتأكد إن الجهازين على نفس الشبكة وعلى نفس إصدار الإضافة وإن Windows Firewall سامح للبرنامج")
         self._start_loop()
 
     def leave(self, notice: str = ""):
         with self.lock:
             if self.role == "member":
                 try:
-                    request_json(*self.host_addr, "POST", "/bye", {"id": self.device_id}, self.key, timeout=2)
+                    peer_request(self.host_addr, self.host_pin, "POST", "/bye", {"id": self.device_id},
+                                 self.key, self.host_id, timeout=2)
                 except (OSError, ValueError, ApiError, http.client.HTTPException):
                     pass
         self._close_discovery()
@@ -298,8 +495,8 @@ class Node:
     def roster(self) -> list[dict]:
         with self.lock:
             me = {"id": self.device_id, "name": self.device_name, "ip": "", "port": self.peer_port,
-                  "host": True, "caps": self.shared_caps()}
-            return [me] + [{"id": k, "name": v["name"], "ip": v["ip"], "port": v["port"], "host": False, "caps": v["caps"]}
+                  "host": True, "fp": self.fingerprint, "caps": self.shared_caps()}
+            return [me] + [{"id": k, "name": v["name"], "ip": v["ip"], "port": v["port"], "host": False, "fp": v["fp"], "caps": v["caps"]}
                            for k, v in self.members.items()]
 
     def _take_roster(self, rows):
@@ -309,10 +506,10 @@ class Node:
                 continue
             ip = self.host_addr[0] if row.get("host") else str(row.get("ip"))
             port = row.get("port")
-            if not is_home_address(ip) or not isinstance(port, int):
+            if not is_home_address(ip) or not isinstance(port, int) or not valid_fingerprint(row.get("fp")):
                 continue
             members[row["id"]] = {"name": clean_name(row.get("name"), "PC"), "ip": ip, "port": port,
-                                  "host": row.get("host") is True, "caps": self.clean_caps(row.get("caps"))}
+                                  "host": row.get("host") is True, "fp": row["fp"], "caps": self.clean_caps(row.get("caps"))}
         self.members = members
 
     def _start_loop(self):
@@ -338,18 +535,21 @@ class Node:
         if role != "member":
             return
         try:
-            reply = request_json(*self.host_addr, "POST", "/beat",
-                {"id": self.device_id, "name": self.device_name, "port": self.peer_port, "caps": self.shared_caps()}, self.key)
+            reply, _ = peer_request(self.host_addr, self.host_pin, "POST", "/beat",
+                {"id": self.device_id, "name": self.device_name, "port": self.peer_port, "fp": self.fingerprint,
+                 "caps": self.shared_caps()}, self.key, self.host_id)
         except ApiError as exc:
             if exc.status == 401 and generation == self.generation:
-                self.leave("الهوست اتقفل واتعمل من جديد — ادخل تاني")
+                self.leave("مفتاح الشبكة اتغير (الهوست اتعمل من جديد أو كلمة السر اتغيرت) — ادخل تاني")
+            elif exc.code == "clock":
+                self.host_online, self.notice = False, str(exc)
             return
         except (OSError, ValueError, http.client.HTTPException):
             self.host_online = False
             return
         with self.lock:
             if generation == self.generation:
-                self.host_online = True
+                self.host_online, self.notice = True, ""
                 self._take_roster(reply.get("members"))
 
     # ── host side of join/beat ──
@@ -363,7 +563,7 @@ class Node:
                 raise ApiError(429, "محاولات كتير، استنى دقيقة")
             nonce = secrets.token_hex(16)
             self.nonces[nonce] = now
-            return {"name": self.net_name, "locked": bool(self.password), "nonce": nonce,
+            return {"id": self.device_id, "name": self.net_name, "locked": bool(self.password), "nonce": nonce,
                     "salt": self.password[0].hex() if self.password else ""}
 
     def accept(self, body: dict, ip: str) -> dict:
@@ -373,30 +573,34 @@ class Node:
             now = time.time()
             recent = [t for t in self.attempts.get(ip, []) if now - t < 60]
             self.attempts[ip] = recent + [now]
-            if len(recent) >= 8:
+            everyone = sum(1 for rows in self.attempts.values() for t in rows if now - t < 60)
+            if len(recent) >= 8 or everyone > 40:
                 raise ApiError(429, "محاولات كتير، استنى دقيقة")
-            member_id, port = str(body.get("id")), body.get("port")
-            if not re.fullmatch(r"[0-9a-f]{12}", member_id) or member_id == self.device_id or not isinstance(port, int):
+            member_id, port, fp = str(body.get("id")), body.get("port"), body.get("fp")
+            if not re.fullmatch(r"[0-9a-f]{12}", member_id) or member_id == self.device_id or not isinstance(port, int) or not valid_fingerprint(fp):
                 raise ApiError(400, "بيانات جهاز غير صالحة")
             nonce = str(body.get("nonce"))
             fresh = self.nonces.pop(nonce, None)
-            key = bytes.fromhex(self.key)
+            proof = ""
             if self.password:
                 derived = self.password[1]
-                if fresh is None or not hmac.compare_digest(str(body.get("proof")), mac(derived, "join", nonce, member_id).hex()):
+                expected = mac(derived, "join", nonce, member_id, self.fingerprint, fp).hex()
+                if fresh is None or not hmac.compare_digest(str(body.get("proof")).encode(), expected.encode()):
                     raise ApiError(403, "كلمة السر غلط", "password")
-                key = xor(key, mac(derived, "key", nonce))
+                proof = mac(derived, "host", nonce, member_id, self.fingerprint).hex()
             if member_id not in self.members and len(self.members) >= MAX_MEMBERS:
                 raise ApiError(403, "الهوست مليان")
-            self.members[member_id] = {"name": clean_name(body.get("name"), "PC"), "ip": ip, "port": port,
+            self.members[member_id] = {"name": clean_name(body.get("name"), "PC"), "ip": ip, "port": port, "fp": fp,
                                        "caps": self.clean_caps(body.get("caps")), "seen": now}
             self.departed.discard(member_id)
-            return {"key": key.hex(), "name": self.net_name, "members": self.roster()}
+            return {"key": self.key, "proof": proof, "name": self.net_name, "members": self.roster()}
 
     def beat(self, body: dict, ip: str) -> dict:
         with self.lock:
             if str(body.get("id")) in self.departed:
                 raise ApiError(403, "الجهاز خرج من الشبكة")
+            if not valid_fingerprint(body.get("fp")):
+                raise ApiError(400, "بيانات جهاز غير صالحة")
             member = self.members.get(str(body.get("id")))
             if not member:
                 # Still holds the network key (e.g. the host PC slept), so take it back.
@@ -404,13 +608,37 @@ class Node:
                 if not re.fullmatch(r"[0-9a-f]{12}", member_id) or len(self.members) >= MAX_MEMBERS:
                     raise ApiError(401, "غير مسموح")
                 member = self.members[member_id] = {"name": "PC"}
-            member.update(ip=ip, seen=time.time(), caps=self.clean_caps(body.get("caps")),
+            member.update(ip=ip, seen=time.time(), fp=body["fp"], caps=self.clean_caps(body.get("caps")),
                           port=body.get("port") if isinstance(body.get("port"), int) else PEER_PORT,
                           name=clean_name(body.get("name"), member["name"]))
             return {"members": self.roster()}
 
+    # ── request authentication ──
+    def authenticate(self, method: str, path: str, headers, body: bytes):
+        with self.lock:
+            key = self.key
+        if not key:
+            raise ApiError(503, "الجهاز ده مش داخل شبكة دلوقتي")  # not 401: 401 means a new network replaced yours
+        stamp, nonce = headers.get("X-AD-Time") or "", headers.get("X-AD-Nonce") or ""
+        sent = (headers.get("X-AD-Sig") or "").encode()
+        if not re.fullmatch(r"\d{1,12}", stamp) or not re.fullmatch(r"[0-9a-f]{32}", nonce) \
+                or not hmac.compare_digest(sent, signature(key, method, path, self.device_id, stamp, nonce, body).encode()):
+            raise ApiError(401, "غير مسموح")
+        now = time.time()
+        if abs(now - int(stamp)) > CLOCK_SKEW:
+            raise ApiError(403, "ساعة الجهازين مش مظبوطة. فعّل ضبط الوقت التلقائي في Windows", "clock")
+        with self.lock:
+            if len(self.seen) >= MAX_NONCES // 2:
+                self.seen = {n: t for n, t in self.seen.items() if t > now}
+            if nonce in self.seen:
+                raise ApiError(403, "طلب مكرر واترفض")
+            if len(self.seen) >= MAX_NONCES:
+                raise ApiError(429, "طلبات كتير، استنى شوية")
+            self.seen[nonce] = int(stamp) + CLOCK_SKEW
+
     # ── status for the popup ──
     def status(self) -> dict:
+        addresses = [str(item.ip) for item in local_networks()] if self.role == "host" else []
         with self.lock:
             rows = [{"id": self.device_id, "name": self.device_name, "self": True, "host": self.role == "host",
                      "models": self.shared_caps(), "voice": self.caps["voice"]}]
@@ -418,16 +646,16 @@ class Node:
                       "models": v["caps"], "voice": v["caps"]["voice"]} for k, v in self.members.items()]
             return {"app": "ArabicDubLan", "role": self.role, "name": self.net_name, "device": self.device_name,
                     "share": self.share, "locked": bool(self.password), "host_online": self.host_online,
-                    "address": [f"{ip}:{self.peer_port}" for ip in local_ips()] if self.role == "host" else [],
+                    "address": [f"{ip}:{self.peer_port}" for ip in addresses] if self.role == "host" else [],
                     "members": rows if self.role else [], "notice": self.notice}
 
     def find(self) -> list[dict]:
-        targets = self.discovery_targets or ["255.255.255.255"] + [ip.rsplit(".", 1)[0] + ".255" for ip in local_ips()]
+        own = local_networks(fresh=True)
+        plan = [("", self.discovery_targets)] if self.discovery_targets else discovery_plan(own)
         found = {}
-        own = local_ips()
         sockets = []
         try:
-            for source in ([""] if self.discovery_targets else own or [""]):
+            for source, targets in plan:
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 sockets.append(sock)
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -459,10 +687,15 @@ class Node:
         return list(found.values())
 
     # ── sockets ──
+    def _load_tls(self):
+        if not self.tls:
+            self.tls, self.fingerprint = certificate(self.state_dir)
+
     def _open_peer_server(self):
         if self.peer_server:
             return
-        server = Server((self.peer_bind, self.peer_port), PeerHandler, self)
+        self._load_tls()  # no certificate, no listener: there is no unencrypted fallback
+        server = Server((self.peer_bind, self.peer_port), PeerHandler, self, self.tls)
         self.peer_port = server.server_address[1]
         self.peer_server = server
         threading.Thread(target=server.serve_forever, args=(0.2,), daemon=True).start()
@@ -484,7 +717,7 @@ class Node:
             while self.discovery_socket is sock:
                 try:
                     data, (ip, port) = sock.recvfrom(64)
-                    if self.discovery_socket is sock and data == MAGIC and same_home_network(ip, local_ips()):
+                    if self.discovery_socket is sock and data == MAGIC and same_home_network(ip, local_networks()):
                         sock.sendto(json.dumps({"app": "ArabicDubLan", "id": self.device_id, "name": self.net_name,
                             "port": self.peer_port, "locked": bool(self.password)}).encode("utf-8"), (ip, port))
                 except socket.timeout:
@@ -527,10 +760,16 @@ class Server(http.server.ThreadingHTTPServer):
     request_queue_size = 32
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, address, handler, node: Node):
-        self.node = node
+    def __init__(self, address, handler, node: Node, tls: ssl.SSLContext | None = None):
+        self.node, self.tls = node, tls
         self.slots = threading.BoundedSemaphore(48)
         super().__init__(address, handler)
+
+    def get_request(self):
+        sock, address = super().get_request()
+        if self.tls:  # the handshake runs in the request thread, so a slow caller blocks nobody
+            sock = self.tls.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
+        return sock, address
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
@@ -576,6 +815,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def body(self) -> bytes:
+        if self.raw_body is None:
+            self.raw_body = self._read_body()
+        return self.raw_body
+
+    def _read_body(self) -> bytes:
         if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
             raise ApiError(400, "Content-Type must be application/json")
         try:
@@ -593,6 +837,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return data
 
     def handle_api(self):
+        self.raw_body = None
         try:
             self.route()
         except ApiError as exc:
@@ -610,25 +855,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
         def watch():
             while not done.wait(0.2):
                 try:
-                    if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                    # socket.socket.recv peeks the raw TCP stream; SSLSocket.recv refuses flags.
+                    if select.select([self.connection], [], [], 0)[0] and not socket.socket.recv(self.connection, 1, socket.MSG_PEEK):
                         break
                 except OSError:
                     break
             if not done.is_set() and conn.sock:
                 try:
-                    conn.sock.shutdown(socket.SHUT_RDWR)
+                    socket.socket.shutdown(conn.sock, socket.SHUT_RDWR)
                 except OSError:
                     pass
         threading.Thread(target=watch, daemon=True).start()
 
-    def pipe(self, host: str, port: int, path: str, body: bytes | None, key: str, offline: str):
-        conn = http.client.HTTPConnection(host, port, timeout=UPSTREAM_TIMEOUT)
+    def pipe(self, host: str, port: int, path: str, body: bytes | None, offline: str,
+             pin: str = "", key: str = "", target: str = ""):
+        """Stream one request. With a pin it goes to another PC over TLS, signed."""
+        conn = (PinnedConnection(host, port, pin, UPSTREAM_TIMEOUT) if pin
+                else http.client.HTTPConnection(host, port, timeout=UPSTREAM_TIMEOUT))
         done = threading.Event()
         started = False
         try:
             headers = {"Content-Type": "application/json"} if body is not None else {}
             if key:
-                headers["Authorization"] = "Bearer " + key
+                headers.update(signed_headers(key, self.command, path, target, body or b""))
             conn.timeout = 4
             conn.connect()
             conn.sock.settimeout(UPSTREAM_TIMEOUT)
@@ -680,7 +929,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if gated and not self.node.gpu.acquire(timeout=GPU_WAIT):
             raise ApiError(429, "الجهاز مشغول بطلبات تانية")
         try:
-            self.pipe("127.0.0.1", self.node.upstreams[kind], "/" + path, body, "",
+            self.pipe("127.0.0.1", self.node.upstreams[kind], "/" + path, body,
                       "سيرفر الصوت مش شغال على الجهاز المختار" if kind == "voice" else "برنامج الموديل مش شغال على الجهاز المختار")
         finally:
             if gated:
@@ -688,11 +937,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class PeerHandler(Handler):
-    """Faces the home network."""
+    """Faces the home network. TLS only."""
+
+    def setup(self):
+        self.request.settimeout(10)
+        self.request.do_handshake()
+        super().setup()
 
     def route(self):
         node, ip = self.node, self.client_address[0]
-        if not same_home_network(ip, local_ips()):
+        if not same_home_network(ip, local_networks()):
             raise ApiError(403, "شبكة البيت بس")
         if self.headers.get("Origin"):
             raise ApiError(403, "Forbidden")  # browsers and web pages never talk to this port
@@ -700,11 +954,7 @@ class PeerHandler(Handler):
             return self.send_json(200, node.hello())
         if self.command == "POST" and self.path == "/join":
             return self.send_json(200, node.accept(self.json_body(), ip))
-        key = (self.headers.get("Authorization") or "")[len("Bearer "):]
-        if not node.key:
-            raise ApiError(503, "الجهاز ده مش داخل شبكة دلوقتي")  # not 401: 401 means a new network replaced yours
-        if not hmac.compare_digest(key.encode(), node.key.encode()):
-            raise ApiError(401, "غير مسموح")
+        node.authenticate(self.command, self.path, self.headers, self.body() if self.command == "POST" else b"")
         if self.command == "POST" and self.path in ("/beat", "/bye") and node.role == "host":
             body = self.json_body()
             if self.path == "/beat":
@@ -747,11 +997,11 @@ class LocalHandler(Handler):
         if self.command == "POST" and self.path.startswith("/lan/"):
             body = self.json_body()
             if self.path == "/lan/host":
-                node.host(body.get("name"), body.get("device"), body.get("password"), body.get("share", True))
+                node.host(body.get("name"), body.get("device"), body.get("password"), body.get("share", False))
             elif self.path == "/lan/password":
                 node.set_password(body.get("password"))
             elif self.path == "/lan/join":
-                node.join(body.get("ip"), body.get("port"), body.get("password"), body.get("device"), body.get("share", True))
+                node.join(body.get("ip"), body.get("port"), body.get("password"), body.get("device"), body.get("share", False))
             elif self.path == "/lan/leave":
                 node.leave()
             elif self.path == "/lan/find":
@@ -778,7 +1028,8 @@ class LocalHandler(Handler):
         if (self.command, path) not in ROUTES[kind]:
             raise ApiError(404, "Not found")
         self.pipe(member["ip"], member["port"], f"/relay/{kind}/{path}",
-                  self.body() if self.command == "POST" else None, node.key, "الجهاز المختار مش متصل دلوقتي")
+                  self.body() if self.command == "POST" else None, "الجهاز المختار مش متصل دلوقتي",
+                  member["fp"], node.key, device)
 
 
 def main():
@@ -788,6 +1039,7 @@ def main():
             sys.exit("شغّل البرنامج من غير Run as administrator.")
     base = os.environ.get("LOCALAPPDATA")
     node = Node(Path(base) / "ArabicDubLan" if base else Path.home() / ".config" / "arabic-dub-lan")
+    threading.Thread(target=local_networks, daemon=True).start()  # warm the cache before the first status call
     try:
         node.start_local()
     except OSError:

@@ -19,12 +19,26 @@ function openAudioCacheDb() {
   if (audioCacheDbPromise) return audioCacheDbPromise;
   audioCacheDbPromise = new Promise(resolve => {
     try {
-      const request = indexedDB.open(AUDIO_CACHE_DB, 1);
+      const request = indexedDB.open(AUDIO_CACHE_DB, 2);
       request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains('audio'))
-          request.result.createObjectStore('audio', { keyPath: 'id' });
+        const store = request.result.objectStoreNames.contains('audio')
+          ? request.transaction.objectStore('audio')
+          : request.result.createObjectStore('audio', { keyPath: 'id' });
+        if (store.indexNames.contains('lru')) return;
+        // الفهرس بيدّي الحجم والتواريخ من غير ما نحمّل الصوت نفسه في الذاكرة
+        store.createIndex('lru', ['usedAt', 'size', 'createdAt']);
+        store.openCursor().onsuccess = event => {
+          const cursor = event.target.result;
+          if (!cursor) return;
+          const record = cursor.value;
+          cursor.update({ ...record, usedAt: Number(record.createdAt) || 0, size: record.encrypted?.byteLength || 0 });
+          cursor.continue();
+        };
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        request.result.onversionchange = () => { request.result.close(); audioCacheDbPromise = null; };
+        resolve(request.result);
+      };
       request.onerror = () => resolve(null);
       request.onblocked = () => resolve(null);
     } catch { resolve(null); }
@@ -67,24 +81,35 @@ async function cacheAudioBytes(id, bytes) {
   if (!key) return false;
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
-  const tx = db.transaction('audio', 'readwrite');
-  tx.objectStore('audio').put({ id, createdAt: Date.now(), iv: iv.buffer, encrypted });
-  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error); });
   const now = Date.now();
-  if (now - audioCachePrunedAt >= AUDIO_CACHE_PRUNE_INTERVAL) {
-    audioCachePrunedAt = now;
-    try {
-      const records = await audioCacheRequest(db.transaction('audio', 'readonly').objectStore('audio').getAll());
-      const cutoff = now - AUDIO_CACHE_TTL;
-      const expired = records.filter(record => Number(record.createdAt || 0) < cutoff).map(record => record.id);
-      if (expired.length) {
-        const trim = db.transaction('audio', 'readwrite'), store = trim.objectStore('audio');
-        expired.forEach(oldKey => store.delete(oldKey));
-        await new Promise((resolve, reject) => { trim.oncomplete = resolve; trim.onerror = () => reject(trim.error); trim.onabort = () => reject(trim.error); });
-      }
-    } catch { /* cleanup must never invalidate a fresh audio write */ }
-  }
+  const tx = db.transaction('audio', 'readwrite');
+  tx.objectStore('audio').put({ id, createdAt: now, usedAt: now, size: encrypted.byteLength, iv: iv.buffer, encrypted });
+  await transactionDone(tx);
+  try { await trimAudioCache(db, id); } catch { /* cleanup must never invalidate a fresh audio write */ }
   return true;
+}
+const transactionDone = tx => new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error); });
+// المنتهي بيتمسح، وبعده الأقل استخدامًا لحد ما الإجمالي يرجع تحت الحد
+async function trimAudioCache(db, keep) {
+  const tx = db.transaction('audio', 'readwrite'), store = tx.objectStore('audio');
+  const done = transactionDone(tx), cutoff = Date.now() - AUDIO_CACHE_TTL, rows = [];
+  let total = 0;
+  const request = store.index('lru').openKeyCursor(); // من الأقدم استخدامًا للأحدث
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (cursor) {
+      const [, size, createdAt] = cursor.key;
+      rows.push({ id: cursor.primaryKey, size, createdAt });
+      total += size;
+      return cursor.continue();
+    }
+    for (const row of rows) {
+      if (row.id === keep || (row.createdAt >= cutoff && total <= AUDIO_CACHE_TOTAL_BYTES)) continue;
+      store.delete(row.id);
+      total -= row.size;
+    }
+  };
+  await done;
 }
 async function getCachedAudio(id) {
   if (typeof id !== 'string' || !/^wav-[a-f0-9]{24}$/.test(id)) return null;
@@ -95,6 +120,7 @@ async function getCachedAudio(id) {
   if (Date.now() - Number(record.createdAt || 0) > AUDIO_CACHE_TTL) { await deleteCachedAudio(id); return null; }
   const key = await audioCacheKey();
   if (!key) return null;
+  if (Date.now() - Number(record.usedAt || 0) > AUDIO_CACHE_TOUCH) db.transaction('audio', 'readwrite').objectStore('audio').put({ ...record, usedAt: Date.now() });
   try {
     const raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(record.iv) }, key, record.encrypted));
     if (raw.length <= 44 || String.fromCharCode(...raw.subarray(0, 4)) !== 'RIFF' || String.fromCharCode(...raw.subarray(8, 12)) !== 'WAVE') throw new Error('Invalid cached WAV');
@@ -122,9 +148,10 @@ async function deleteCachedAudio(id) {
   await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error); });
   return true;
 }
-let audioCacheDbPromise = null, audioCacheCryptoPromise = null, audioCachePrunedAt = 0;
+let audioCacheDbPromise = null, audioCacheCryptoPromise = null;
 const AUDIO_CACHE_DB = 'arabic-dub-audio-cache-extension', AUDIO_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
-const AUDIO_CACHE_PRUNE_INTERVAL = 60 * 60 * 1000, AUDIO_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const AUDIO_CACHE_TOUCH = 60 * 60 * 1000, AUDIO_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const AUDIO_CACHE_TOTAL_BYTES = 500 * 1024 * 1024; // حوالي 3 ساعات صوت
 
 // شبكة البيت (اختيارية): برنامج start-lan.bat بيمرر طلبات الموديل والصوت لجهاز تاني على نفس الشبكة.
 // منطق الترجمة نفسه ما بيتغيرش، اللي بيتغير العنوان بس.
@@ -202,7 +229,7 @@ function ttsBlocked() {
   if (now < t.until) return true;
   return !(t.freeMb != null && vram && vram.free_mb >= t.freeMb + TTS_GAIN_MB);
 }
-const state = () => ({ cap: cap(), at: Date.now(), reason: reason(), oomLeft: Math.max(0, guard.oomUntil - Date.now()),
+const state = () => ({ safeBatch: safeBatch(), cap: cap(), at: Date.now(), reason: reason(), oomLeft: Math.max(0, guard.oomUntil - Date.now()),
   ttsBlocked: ttsBlocked(), ttsRetryMs: Math.max(0, (guard.tts?.probeAt || 0) - Date.now()) });
 const level = async () => Math.min((await chrome.storage.local.get({ performance: 50 })).performance, cap());
 
@@ -560,6 +587,10 @@ async function translate({ items, model, dialect, dub, dual, context, mode }, lv
   return { texts, errors, processed: items.length };
 }
 
+// تعديل الإعدادات قراءة ثم كتابة، فبيتنفذ واحد ورا التاني
+let writes = Promise.resolve();
+const serial = task => (writes = writes.then(task, task));
+
 const handlers = {
   settings: async () => {
     await storageAccessReady;
@@ -570,10 +601,21 @@ const handlers = {
   audioCacheGet: async m => ({ audio: await getCachedAudio(m.id) }),
   audioCacheHas: async m => ({ exists: await hasCachedAudio(m.id) }),
   audioCacheDelete: async m => ({ deleted: await deleteCachedAudio(m.id) }),
-  toggle: async () => {
-    const { on = DEFAULTS.on } = await chrome.storage.local.get({ on: DEFAULTS.on });
-    await chrome.storage.local.set({ on: !on });
+  // الاختصار لازم يحدّث نسخة الكورسات كمان، وإلا فتح النافذة بيرجّع القيمة القديمة
+  toggle: () => serial(async () => {
+    const { on = DEFAULTS.on, coursesSettings } = await chrome.storage.local.get({ on: DEFAULTS.on, coursesSettings: null });
+    await chrome.storage.local.set({ on: !on, ...(coursesSettings && { coursesSettings: { ...coursesSettings, on: !on } }) });
     return { on: !on };
+  }),
+  boxSpot: m => {
+    const valid = v => typeof v === 'number' && Number.isFinite(v) && v >= 2 && v <= 98;
+    if (!valid(m.boxX) || !valid(m.boxY)) throw new ServiceError('إحداثيات صندوق الترجمة غير صالحة', 'configuration');
+    const spot = { boxX: m.boxX, boxY: m.boxY };
+    return serial(async () => {
+      const { coursesSettings } = await chrome.storage.local.get({ coursesSettings: null });
+      await chrome.storage.local.set({ ...spot, ...(coursesSettings && { coursesSettings: { ...coursesSettings, ...spot } }) });
+      return { saved: true };
+    });
   },
   models,
   level: async () => { await refresh(); return {}; },

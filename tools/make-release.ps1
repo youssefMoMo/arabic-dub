@@ -25,9 +25,19 @@ $e = -join ($p.Exponent | ForEach-Object { $_.ToString('x2') })
 
 Push-Location $root
 try {
+    # مفيش إصدار بيتوقّع من غير ما الاختبارات تعدّي
+    python -m unittest discover -s tests -p 'test_*.py'
+    if ($LASTEXITCODE -ne 0) { throw 'اختبارات Python فشلت' }
+    npm --prefix tests ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'npm ci فشل' }
+    npm --prefix tests test
+    if ($LASTEXITCODE -ne 0) { throw 'اختبارات JavaScript فشلت' }
+    powershell -NoProfile -ExecutionPolicy Bypass -File tests\ps\checks.ps1
+    if ($LASTEXITCODE -ne 0) { throw 'فحوص PowerShell فشلت' }
     git add -A
     if ($LASTEXITCODE -ne 0) { throw 'git add فشل' }
-    $files = @(git ls-files)
+    # الاختبارات مش جزء من الحزمة: المحدّث عند المستخدمين بيرفض أي مسار غير معروف
+    $files = @(git ls-files | Where-Object { $_ -notmatch '^(tests|\.github)/' })
 } finally { Pop-Location }
 
 $dist = Join-Path $root 'dist'

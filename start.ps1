@@ -2,7 +2,7 @@
 $root = $PSScriptRoot
 $python = Join-Path $root '.venv\Scripts\python.exe'
 $server = Join-Path $root 'voice-server\server.py'
-$requiredVersion = [version]'4.2.2'
+. (Join-Path $root 'voice-ready.ps1')
 
 Write-Host 'Arabic course dubbing - local startup' -ForegroundColor Cyan
 
@@ -33,31 +33,11 @@ try {
     else { Write-Warning 'llama.cpp is not serving a model. In another PowerShell window run .\start-llama.ps1.' }
 } catch { Write-Warning 'llama.cpp is not running. In another PowerShell window run .\start-llama.ps1 before translating.' }
 
-$port = Test-NetConnection -ComputerName '127.0.0.1' -Port 8890 -InformationLevel Quiet -WarningAction SilentlyContinue
-if ($port) {
-    $health = $null
-    try { $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8890/health' -TimeoutSec 3 } catch { }
-    if ($null -eq $health -or $health.model -ne 'arabic-dub-tts') {
-        throw 'Port 8890 is occupied by something that is not answering as the VoiceTut server. Stop that process, then run this script again.'
-    }
-    $found = $null
-    if (-not [version]::TryParse([string]$health.version, [ref]$found) -or $found -lt $requiredVersion) {
-        $shown = if ($health.version) { $health.version } else { 'unknown, 4.2.1 or older' }
-        throw "An OLD VoiceTut server (version: $shown) is still running on port 8890. Version $requiredVersion or newer is required. Close its PowerShell window (or press Ctrl+C in it), then run start.ps1 again."
-    }
-    if (-not $health.ok) {
-        throw 'The VoiceTut server on port 8890 is not ready yet. Wait for it, or close it and run this script again.'
-    }
-    if ($health.device -eq 'cuda') {
-        if ($null -eq $health.vram) {
-            Write-Warning 'The server could not read GPU memory. The extension will stay at the balanced level (50%) or lower.'
-        } else {
-            $missing = @('total_mb', 'free_mb', 'torch_reserved_mb', 'torch_allocated_mb' | Where-Object { $null -eq $health.vram.$_ })
-            if ($missing.Count -gt 0) {
-                throw "The server on port 8890 does not report these VRAM fields: $($missing -join ', '). Close it, then run start.ps1 again."
-            }
-        }
-    }
+if (Test-PortBusy 8890) {
+    $health = Get-VoiceHealth
+    $state = Test-VoiceHealth $health
+    if (-not $state.Ready) { throw "$($state.Problem) $VoiceStopHint" }
+    if ($state.Warning) { Write-Warning $state.Warning }
     Write-Host "VoiceTut $($health.version) is already ready ($($health.device), $($health.voices) voices)." -ForegroundColor Green
     Write-Host 'Reload the extension in chrome://extensions and open your course.'
     return

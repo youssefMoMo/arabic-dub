@@ -1,0 +1,6 @@
+{
+  "name": "arabic-dub-tests",
+  "private": true,
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "fake-indexeddb": "6.0.0", "jsdom": "24.1.3" }
+}
