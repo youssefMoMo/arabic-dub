@@ -1,19 +1,32 @@
-name: tests
+name: Windows tests
+
 on: [push, pull_request]
+
 jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-      - run: python -m unittest discover -s tests -p "test_*.py"
-      - run: npm ci --no-audit --no-fund
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Python tests
+        run: python -m unittest discover -s tests -p "test_*.py"
+
+      - name: Install JavaScript test dependencies
+        run: npm ci --no-audit --no-fund
         working-directory: tests
-      - run: npm test
+
+      - name: JavaScript tests
+        run: npm test
         working-directory: tests
+
       - name: PowerShell checks (Windows PowerShell 5.1)
         shell: powershell
         run: ./tests/ps/checks.ps1

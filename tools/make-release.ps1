@@ -21,6 +21,13 @@ if (Test-Path -LiteralPath $private) {
 $p = $rsa.ExportParameters($false)
 $n = -join ($p.Modulus | ForEach-Object { $_.ToString('x2') })
 $e = -join ($p.Exponent | ForEach-Object { $_.ToString('x2') })
+# المفتاح العام الموجود ما يتغيرش من غير قصد: مفتاح خاص غلط = المستخدمين مش هيقدروا يحدّثوا
+if ((Test-Path -LiteralPath $public) -and -not $NewKey) {
+    $old = Get-Content -LiteralPath $public -Raw | ConvertFrom-Json
+    if ($old.n -ne $n -or $old.e -ne $e) { throw "المفتاح الخاص في $private مش مطابق لـ lan/update_key.json. مفيش حاجة اتغيرت." }
+}
+$version = (Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if ($version -notmatch '^\d{1,4}\.\d{1,4}\.\d{1,4}$') { throw "رقم الإصدار في manifest.json لازم يكون X.Y.Z: $version" }
 [IO.File]::WriteAllText($public, "{`"n`":`"$n`",`"e`":`"$e`"}`n")
 
 Push-Location $root
@@ -43,7 +50,10 @@ try {
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $zip = Join-Path $dist 'arabic-dub-update.zip'
-if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+foreach ($stale in $zip, "$zip.sig") { if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale } }
+# نفس حدود lan/update.py
+$unpacked = ($files | ForEach-Object { (Get-Item -LiteralPath (Join-Path $root $_) -Force).Length } | Measure-Object -Sum).Sum
+if ($unpacked -gt 10MB) { throw "حجم الملفات بعد فك الضغط أكبر من 10 MiB ($unpacked بايت)" }
 Add-Type -AssemblyName System.IO.Compression
 $stream = [IO.File]::Open($zip, [IO.FileMode]::CreateNew)
 $archive = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Create)
@@ -55,9 +65,9 @@ foreach ($file in $files) {
 }
 $archive.Dispose()
 $stream.Dispose()
+if ((Get-Item -LiteralPath $zip).Length -gt 5MB) { Remove-Item -LiteralPath $zip; throw 'حزمة التحديث أكبر من 5 MiB' }
 [IO.File]::WriteAllBytes("$zip.sig", $rsa.SignData([IO.File]::ReadAllBytes($zip), 'SHA256'))
 
-$version = (Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 Write-Host "جاهز: الإصدار $version ($($files.Count) ملف) في فولدر dist" -ForegroundColor Green
 Write-Host "1) git commit -m `"$version`"   2) git push"
 Write-Host "3) اعمل Release بـ Tag اسمه v$version وارفع الملفين من dist"

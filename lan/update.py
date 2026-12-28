@@ -114,11 +114,17 @@ def apply(root: Path, files: dict) -> None:
                 done.append(name)
                 write(root / name, files[name])
     except OSError as exc:
-        for name in done:  # put everything back
-            if before[name] is None:
-                (root / name).unlink(missing_ok=True)
-            else:
-                write(root / name, before[name])
+        failed = []
+        for name in done:  # put everything back; one stuck file must not stop the rest
+            try:
+                if before[name] is None:
+                    (root / name).unlink(missing_ok=True)
+                elif not (root / name).is_file() or (root / name).read_bytes() != before[name]:
+                    write(root / name, before[name])
+            except OSError:
+                failed.append(name)
+        if failed:
+            raise UpdateError("تعذر كتابة الملفات ورجوعها. نزّل الإضافة من صفحة الإصدارات: " + failed[0]) from exc
         raise UpdateError("تعذر كتابة الملفات، ورجعت النسخة القديمة") from exc
 
 
@@ -133,8 +139,11 @@ def install(root: Path, download=fetch) -> dict:
             raise UpdateError("مفتاح التحقق مش موجود. نزّل الإضافة من صفحة الإصدارات الرسمية")
         key = json.loads(key_file.read_text(encoding="utf-8-sig"))
         current = json.loads((root / "manifest.json").read_text(encoding="utf-8-sig"))
-        release = json.loads(download(API_URL))
-        urls = {a.get("name"): a.get("browser_download_url", "") for a in release.get("assets", [])}
+        try:
+            release = json.loads(download(API_URL))
+            urls = {a.get("name"): str(a.get("browser_download_url") or "") for a in release.get("assets", [])}
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise UpdateError("رد GitHub مش مفهوم. جرّب كمان شوية") from exc
         if not all(urls.get(n, "").startswith(DOWNLOAD_PREFIX) for n in (PACKAGE, SIGNATURE)):
             raise UpdateError("الإصدار الأخير مفيهوش حزمة تحديث موقّعة")
         data = download(urls[PACKAGE])
@@ -145,6 +154,8 @@ def install(root: Path, download=fetch) -> dict:
             raise UpdateError("الحزمة دي مش للإضافة دي")
         if version_tuple(new.get("version")) <= version_tuple(current.get("version")):
             raise UpdateError("مفيش إصدار أحدث من اللي عندك")
+        if version_tuple(release.get("tag_name")) != version_tuple(new.get("version")):
+            raise UpdateError("رقم الإصدار على GitHub مش مطابق للحزمة")
         apply(root, files)
         return {"ok": True, "version": new["version"]}
     finally:
