@@ -251,6 +251,8 @@
     'الموديل رجّع النص الأصلي أو بيانات/توقيت بدل صياغة الدبلجة': 'The model returned the original text or timing data instead of a dubbed version',
     'الموديل رجّع النص الأصلي أو بيانات/توقيت بدل الترجمة': 'The model returned the original text or timing data instead of a translation',
     'تعذر ترجمة هذه الجملة': 'Could not translate this sentence',
+    'الاتصال بجهاز الشبكة اتقطع أثناء استلام الترجمة': 'The connection to the network computer dropped while receiving the translation',
+    'الاتصال ببرنامج الموديل اتقطع أثناء استلام الترجمة': 'The connection to the model program dropped while receiving the translation',
     'إحداثيات صندوق الترجمة غير صالحة': 'Invalid subtitle-box coordinates',
     'رابط ملف Captions غير صالح.': 'Invalid captions file URL.',
     'مصدر ملف Captions غير مسموح. استخدم HTTPS من Udemy أو Coursera فقط.': 'Captions source is not allowed. Use HTTPS from Udemy or Coursera only.',

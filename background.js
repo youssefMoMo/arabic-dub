@@ -441,6 +441,12 @@ function contextPrefix(context) {
   const rows = Array.isArray(context) ? context.filter(x => typeof x === 'string' && x.trim()).slice(-3) : [];
   return rows.length ? 'سياق سابق للفهم فقط (لا تترجمه ولا تكرره):\n' + rows.map((x, i) => `${i + 1}. ${x}`).join('\n') + '\n\n' : '';
 }
+// تشخيص اختياري، مقفول افتراضيًا. بيسجل أرقام وأسباب بس: من غير نص الكورس ولا مفاتيح.
+// تشغيله من Console الخاص بالـ service worker: chrome.storage.local.set({ debugTranslate: true })
+async function trace(event, data) {
+  if ((await chrome.storage.local.get({ debugTranslate: false })).debugTranslate) console.info('[translate]', event, JSON.stringify(data));
+}
+
 async function chat(id, system, user, schema, keepAlive, signal, lvl, outputChars = 400) {
   const [source, model] = id.split('|'), [kind, peer] = source.split('@');
   const base = peer ? `${LAN}/peer/${peer}/${kind}` : kind === 'ollama' ? OLLAMA : kind === 'llama' ? LLAMA : LMS;
@@ -452,6 +458,9 @@ async function chat(id, system, user, schema, keepAlive, signal, lvl, outputChar
     ? Math.max(512, Math.min(4096, Math.ceil(outputChars * 1.6) + 256))
     : Math.max(256, Math.min(2048, Math.ceil(outputChars * 1.35) + 192));
   let r;
+  const started = Date.now(), where = { route: peer ? 'lan' : 'local', kind, peer: peer || null };
+  const failed = e => trace('request-failed', { ...where, status: e.status || r?.status || 0, errorType: e.errorType || 'content', error: e.message, ms: Date.now() - started });
+  try {
   if (kind === 'ollama') {
     r = await call(base + '/api/chat', { model, messages, stream: true, think: false, keep_alive: keepAlive,
       ...(schema && { format: schema }), options: { temperature: 0.2, num_ctx: numCtx, num_predict: maxPredict } }, 600000, signal);
@@ -464,10 +473,20 @@ async function chat(id, system, user, schema, keepAlive, signal, lvl, outputChar
     r = await call(base + '/v1/chat/completions', { model, messages, stream: true, temperature: 0.2, max_tokens: maxPredict,
       ...(schema && { response_format: { type: 'json_schema', json_schema: { name: 'r', schema } } }) }, 600000, signal);
   }
+  } catch (e) { await failed(e); throw e; }
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '', out = '', finishReason = null, reasoningChars = 0;
   for (;;) {
-    const { value, done } = await reader.read();
+    let chunk;
+    try { chunk = await reader.read(); }
+    catch {
+      // الرد اتقطع في النص: مشكلة اتصال، مش فشل في ترجمة الجمل
+      if (signal?.aborted) throw new Error('اتلغت');
+      const e = new ServiceError(peer ? 'الاتصال بجهاز الشبكة اتقطع أثناء استلام الترجمة' : 'الاتصال ببرنامج الموديل اتقطع أثناء استلام الترجمة');
+      await failed(e);
+      throw e;
+    }
+    const { value, done } = chunk;
     buf += done ? '\n' : value;
     const lines = buf.split('\n');
     buf = lines.pop();
@@ -490,6 +509,8 @@ async function chat(id, system, user, schema, keepAlive, signal, lvl, outputChar
     }
     if (done) break;
   }
+  await trace('response', { ...where, status: r.status, contentType: r.headers.get('Content-Type'), ms: Date.now() - started,
+    finishReason, contentChars: out.length, reasoningChars });
   if (finishReason === 'length') throw new Error('الموديل وصل لحد طول الرد قبل اكتمال الترجمة؛ هنعيد الجمل الناقصة بشكل منفصل.');
   const finalText = out.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   if (!finalText && kind === 'llama' && reasoningChars)
@@ -518,6 +539,7 @@ async function translate({ items, model, dialect, dub, dual, context, mode }, lv
       const out = await chat(model, fullSystem, prefix + `ترجم الـ${n} سطور بنفس الترتيب. أعد JSON فقط بالشكل {"t":[...],"d":[...]}، واجعل كل مصفوفة فيها ${n} عنصر. t ترجمة مكتوبة كاملة، و d صياغة منطوقة مختصرة مناسبة للمدة المكتوبة بجوار السطر.
 ` + lines.join('\n'), schema, keepAlive, signal, lvl, charCount * 1.6);
       const parsed = jsonPayload(out);
+      await trace('dual-json', { expected: n, parsed: !!parsed, t: parsed?.t?.length ?? null, d: parsed?.d?.length ?? null });
       if (Array.isArray(parsed?.t) && parsed.t.length === n)
         parsed.t.forEach((value, i) => { fullTexts[i] = typeof value === 'string' ? cleanModelText(value, items[i].en) : null; });
       if (Array.isArray(parsed?.d) && parsed.d.length === n)
@@ -568,6 +590,7 @@ async function translate({ items, model, dialect, dub, dual, context, mode }, lv
       const out = await chat(model, system, prefix + `ترجم الـ${n} سطور بنفس الترتيب. أعد JSON فقط بالشكل {"t":[...]} وفيه ${n} عنصر، وكل عنصر ترجمة السطر المقابل:\n` +
         sourceLines.map((x, i) => `${i + 1}. ${x}`).join('\n'), schema, keepAlive, signal, lvl, totalChars);
       const parsed = jsonPayload(out)?.t;
+      await trace('single-json', { expected: n, t: parsed?.length ?? null });
       if (Array.isArray(parsed) && parsed.length === n) {
         parsed.forEach((v, i) => { texts[i] = typeof v === 'string' ? cleanModelText(v, items[i].en) : null; });
       }
@@ -630,6 +653,9 @@ const handlers = {
   translate: (m, sender) => enqueue(async (lvl, signal, q) => {
     const requestItems = Array.isArray(m.items) ? m.items.slice(0, Math.max(1, q.size || m.items.length)) : [];
     const result = await translate({ ...m, items: requestItems }, lvl, signal);
+    const rows = list => (list || []).flatMap((why, row) => why ? [{ row, why }] : []);
+    await trace('result', { processed: result?.processed, texts: result?.texts?.filter(Boolean).length,
+      dubTexts: result?.dubTexts?.filter(Boolean).length, errors: rows(result?.errors), dubErrors: rows(result?.dubErrors) });
     if (!Array.isArray(result?.texts) || !result.texts.length) throw new Error('الموديل لم يرجع ترجمة صالحة');
     if (result.texts.length >= safeBatch() && Date.now() >= guard.oomUntil) guard.safeBatch = Math.min(NO_LIMIT, safeBatch() + 1);
     return { texts: result.texts, errors: result.errors || [], dubTexts: result.dub_texts || result.dubTexts || [],
