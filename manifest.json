@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "دبلجة عربي",
-  "version": "4.8.2",
-  "description": "ترجمة ودبلجة محلية وعلى شبكة البيت لدروس الكورسات على Udemy وCoursera",
+  "version": "4.8.4",
+  "description": "Local translation and dubbing for Udemy and Coursera courses",
   "permissions": [
     "storage",
     "declarativeNetRequestWithHostAccess"
@@ -24,7 +24,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "دبلجة عربي",
+    "default_title": "Arabic Dub",
     "default_icon": {
       "16": "assets/icons/icon-16.png",
       "32": "assets/icons/icon-32.png",

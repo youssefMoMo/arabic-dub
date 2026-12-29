@@ -8,6 +8,7 @@
   let video = null, key = '', list = [], live = false, tries = 0, nextTry = 0, loading = false;
   let selectedMode = '', captionSource = '', captionIntervals = [];
   let settingsReady = false, pendingStart = null;
+  let resumeOnEnable = false; // الترجمة كانت شغالة وقت ما الإضافة اتقفلت (Alt+A أو مفتاح التشغيل)
   const host = () => (location.hostname || (() => { try { return new URL(location.href).hostname; } catch { return ''; } })()).toLowerCase();
   const platform = () => { const h = host(); return h === 'youtube.com' || h.endsWith('.youtube.com') || h === 'youtu.be' ? 'youtube' : (h === 'udemy.com' || h.endsWith('.udemy.com') || h === 'coursera.org' || h.endsWith('.coursera.org')) ? 'courses' : 'unsupported'; };
   const youtubeId = () => { try { const u = new URL(location.href); if (u.hostname === 'youtu.be') return u.pathname.split('/').filter(Boolean)[0] || ''; return u.searchParams.get('v') || u.pathname.match(/^\/(?:shorts|embed|live)\/([^/?]+)/)?.[1] || ''; } catch { return ''; } };
@@ -678,6 +679,7 @@
     const pagePlatform = platform();
     const requiredMode = pagePlatform === 'courses' ? 'courses' : pagePlatform === 'youtube' ? 'social' : '';
     if (!requiredMode || selectedMode !== requiredMode) {
+      resumeOnEnable = false;
       if (started) { started = false; newSession(); stopAudio(); resume(); restore(); }
       hideCss.remove(); box.style.display = badge.style.display = progressBox.style.display = 'none';
       return;
@@ -693,7 +695,7 @@
         video = found;
         video?.addEventListener('seeking', onSeek);
       } else {
-        newSession();
+        newSession(); resumeOnEnable = false;
         video = found; key = now; list = []; captionSource = ''; captionIntervals = []; live = false; tries = 0; nextTry = 0; held = false; started = false; error = ''; lastShown = ''; lastProgress = '';
         box.style.display = badge.style.display = progressBox.style.display = 'none';
         video?.addEventListener('seeking', onSeek);
@@ -771,9 +773,14 @@
     applySettings(cfg);
     for (const row of list) { delete row.failedSub; delete row.failedDub; delete row.failedTts; delete row.failReason; delete row.failReasons; row.subFails = row.dubFails = row.ttsFails = 0; row.fieldFails = {}; }
     lastFailReason = ''; infraFailures = 0; retryAt = 0;
+    resumeOnEnable = false;
     started = true; reset(); loading = false; tries = 0; nextTry = 0;
     if (pagePlatform === 'youtube') { list = reusePrepared(list, imported); live = false; captionSource = 'user-import'; }
-    else { captionIntervals = []; captionSource = 'platform'; }
+    else {
+      // اتفعّلت الترجمة بعد ما كنا في الوضع المباشر: نرجع نحمّل الملف الكامل
+      if (live && probeKey === key && probe === 'ready') { live = false; list = []; }
+      captionIntervals = []; captionSource = 'platform';
+    }
     video.addEventListener('seeking', onSeek);
     reply({ started: true, message: pagePlatform === 'youtube' ? 'تم تأكيد الإعدادات — جاري تجهيز الجمل من ملف الترجمة الذي اخترته.' : 'تم تأكيد الإعدادات — جاري تحميل Captions وبدء الترجمة' });
   }
@@ -788,7 +795,9 @@
     const outputSettingsChanged = ['dialect', 'textModel', 'voiceModel', 'speaker'].some(k => configKeys.includes(k) && !Object.is(before[k], S[k]));
     if (outputSettingsChanged || modeChanged || ch.on === false) { newSession(); stopAudio(); resume(); restore(); }
     if (modeChanged) { selectedMode = ch.selectedMode || ''; invalidateForSettings(S, selectedMode); started = false; stopAudio(); resume(); restore(); }
-    if (ch.on === false) { started = false; stopAudio(); resume(); restore(); }
+    if (ch.on === false) { resumeOnEnable ||= started; started = false; stopAudio(); resume(); restore(); }
+    // التشغيل تاني بيكمّل على نفس الفيديو بس؛ «إيقاف الترجمة» أو تغيير الدرس بيلغي ده
+    if (ch.on === true && resumeOnEnable) { resumeOnEnable = false; started = true; }
     lastShown = null; lastProgress = '';
   }
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
@@ -806,10 +815,11 @@
       return;
     }
     if (m.type === 'stop') {
+      resumeOnEnable = false;
       started = false; newSession(); stopAudio(); resume(); restore();
       reply({ started: false, message: 'تم إيقاف الترجمة' });
     }
   });
   addEventListener('keydown', e => { if (e.altKey && e.code === 'KeyA') send({ type: 'toggle' }); });
-  addEventListener('pagehide', () => { started = false; newSession(); stopAudio(); });
+  addEventListener('pagehide', () => { resumeOnEnable = false; started = false; newSession(); stopAudio(); });
 })();

@@ -119,10 +119,13 @@ function lanPick(target) {
 }
 async function lanConnect(target) {
   if (target.locked) return lanPick(target);
+  let needsPassword = false;
   await lanAction(async () => {
     try { await lanEnter(target); }
-    catch (e) { if (e.code === 'password') lanPick(target); throw e; }
+    catch (e) { if (e.code !== 'password') throw e; needsPassword = true; }
   });
+  // بعد تحديث الحالة، عشان رسالة «اكتب كلمة السر» ما تتمسحش ولا تظهر كأنها خطأ
+  if (needsPassword) lanPick(target);
 }
 
 $('lanLock').addEventListener('change', () => { $('lanPasswordRow').hidden = !$('lanLock').checked; });

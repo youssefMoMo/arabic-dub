@@ -209,6 +209,11 @@
       saved.updateCheckedAt = 0;
       await store(s => s.remove('updateInfo'));
     }
+    // اتثبت فعلاً (النافذة ممكن تكون اتقفلت قبل ما تتمسح): النتيجة المحفوظة مالهاش لازمة
+    if (saved.updateInfo && !newer(saved.updateInfo.version, current)) {
+      saved.updateInfo = null;
+      await store(s => s.remove('updateInfo'));
+    }
     if (busy) return; // ما نكتبش فوق فحص يدوي شغال
     show(saved.updateInfo);
     if (!saved.updateAuto || Date.now() - saved.updateCheckedAt <= DAY) return;

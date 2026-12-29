@@ -12,6 +12,8 @@
 !/lan.js
 !/settings.js
 !/updates.js
+!/splash.js
+!/i18n.js
 !/start.ps1
 !/voice-ready.ps1
 !/start-llama.ps1

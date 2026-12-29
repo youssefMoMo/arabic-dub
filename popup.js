@@ -327,7 +327,7 @@ function renderStatus(s, page) {
       if (s.prefetching) parts.push('بدأ تجهيز الجزء التالي مبكرًا');
       if (s.failedCount) parts.push(`فشل ${s.failedCount} جملة — لم تُحسب كمكتملة`);
     }
-    $('progressDetails').textContent = parts.join(' · ') || s.message || 'تحميل Captions...';
+    $('progressDetails').textContent = parts.join(' · ') || s.message || (s.live ? 'الوضع المباشر: الترجمة سطر بسطر من غير نسبة تقدم' : 'تحميل Captions...');
     setupOpen = false; $('startSetup').hidden = true; $('beginStart').hidden = true;
   }
   // قفل إعدادات الدرس بس؛ إعدادات الصندوق والشبكة ليها منطقها

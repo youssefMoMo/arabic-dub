@@ -170,6 +170,13 @@ async function voiceBase() {
 // إعداد الاتصال البعيد القديم (Tailscale) اتشال
 chrome.storage.local.remove?.('remoteConfig');
 
+// شاشة الترحيب للتثبيت الجديد بس: التحديث وreload ما بيعلّموش العلامة
+chrome.runtime.onInstalled?.addListener(details => {
+  if (details.reason !== 'install') return;
+  // splashShown دايمة: حتى لو المتصفح اعتبرها تثبيت جديد تاني، الشاشة ما ترجعش
+  chrome.storage.local.get({ splashShown: false }, v => { if (!v.splashShown) chrome.storage.local.set({ splashPending: true }); });
+});
+
 // Ollama بيرفض Origin الإضافات (403)، فبنشيله من طلبات الإضافة دي بس
 chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [1], addRules: [{ id: 1, priority: 1,
   action: { type: 'modifyHeaders', requestHeaders: [{ header: 'origin', operation: 'remove' }] },

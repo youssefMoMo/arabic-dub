@@ -43,8 +43,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'فحوص PowerShell فشلت' }
     git add -A
     if ($LASTEXITCODE -ne 0) { throw 'git add فشل' }
-    # الاختبارات مش جزء من الحزمة: المحدّث عند المستخدمين بيرفض أي مسار غير معروف
-    $files = @(git ls-files | Where-Object { $_ -notmatch '^(tests|\.github)/' })
+    # الاختبارات وأدوات المطوّر مش جزء من الحزمة: المحدّث عند المستخدمين بيرفض أي مسار غير معروف
+    $files = @(git ls-files | Where-Object { $_ -notmatch '^(tests|\.github|tools)/' })
 } finally { Pop-Location }
 
 $dist = Join-Path $root 'dist'
